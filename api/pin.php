@@ -1,18 +1,21 @@
 <?php
 /**
- * Admin PIN Authentication, Lock, Change PIN, Recovery Email & Forgot-PIN Reset Endpoint
+ * Admin PIN Authentication, Lock, Change PIN, Recovery Email & Forgot-PIN Reset Endpoint (PDO)
  */
 
-require_once __DIR__ . '/../api_helper.php';
+require_once __DIR__ . '/api_helper.php';
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 
 if ($method === 'GET') {
     $auth = ensureAdminAuthRow($conn);
+    $recEmail = trim((string)($auth['recovery_email'] ?? ''));
+    $hasDistinctRecovery = ($recEmail !== '' && !isSameAsProfileEmail($conn, $recEmail));
+
     sendSuccess('PIN status retrieved', [
-        'unlocked'           => isAdminUnlocked(),
+        'unlocked'           => isAdminUnlocked($conn),
         'email_hint'         => getMaskedAdminEmailHint($conn),
-        'has_recovery_email' => (trim((string)($auth['recovery_email'] ?? '')) !== ''),
+        'has_recovery_email' => $hasDistinctRecovery,
         'is_default_pin'     => ((int)($auth['is_default_pin'] ?? 0) === 1)
     ]);
 }
@@ -44,7 +47,7 @@ switch ($action) {
             sendError('Incorrect PIN. Access denied.', 401);
         }
 
-        markAdminUnlocked();
+        markAdminUnlocked($conn);
         sendSuccess('Admin CMS unlocked successfully.', ['unlocked' => true]);
         break;
 
@@ -98,24 +101,24 @@ switch ($action) {
             sendError((string)$verify['error'], 400);
         }
 
-        if ($useDefault) {
-            $defaultHash = password_hash(ADMIN_DEFAULT_PIN, PASSWORD_DEFAULT);
-            $stmt = $conn->prepare("UPDATE admin_auth SET pin_hash = ?, is_default_pin = 1 WHERE id = 1");
-            $ok = false;
-            if ($stmt) {
-                $stmt->bind_param("s", $defaultHash);
-                $ok = $stmt->execute();
-                $stmt->close();
+        try {
+            if ($useDefault) {
+                $defaultHash = password_hash(ADMIN_DEFAULT_PIN, PASSWORD_DEFAULT);
+                $stmt = $conn->prepare('UPDATE admin_auth SET pin_hash = ?, is_default_pin = 1 WHERE id = 1');
+                $ok = $stmt->execute([$defaultHash]);
+            } else {
+                $ok = updateAdminPin($conn, $newPin);
             }
-        } else {
-            $ok = updateAdminPin($conn, $newPin);
+        } catch (PDOException $e) {
+            error_log('PIN reset DB error: ' . $e->getMessage());
+            $ok = false;
         }
 
         if (!$ok) {
             sendError('Failed to save new PIN. Please try again.', 500);
         }
 
-        markAdminUnlocked();
+        markAdminUnlocked($conn);
         $msg = $useDefault
             ? 'PIN reset back to default (1234)! Unlocking Admin CMS...'
             : 'PIN reset successfully! Unlocking Admin CMS...';
@@ -126,7 +129,8 @@ switch ($action) {
         requireAdminPinAuth($conn, $data);
 
         $auth = ensureAdminAuthRow($conn);
-        if (trim((string)($auth['recovery_email'] ?? '')) === '') {
+        $recEmail = trim((string)($auth['recovery_email'] ?? ''));
+        if ($recEmail === '' || isSameAsProfileEmail($conn, $recEmail)) {
             sendError('Please save a PIN Recovery Email (different from your profile email) first before changing your PIN.', 400);
         }
 
@@ -149,6 +153,8 @@ switch ($action) {
             sendError('Failed to update PIN in database.', 500);
         }
 
+        // Refresh stateless signed cookie with updated pin_hash so current admin stays unlocked
+        markAdminUnlocked($conn);
         sendSuccess('Admin PIN updated successfully!');
         break;
 

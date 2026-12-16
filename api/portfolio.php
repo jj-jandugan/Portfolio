@@ -1,51 +1,55 @@
 <?php
 /**
- * Consolidated Public Portfolio API Endpoint
- * Reads projects via MySQL VIEW `v_portfolio_projects`
+ * Consolidated Public Portfolio API Endpoint (PDO: Supabase PostgreSQL & MySQL)
+ * Reads projects via SQL VIEW `v_portfolio_projects`
  */
 
-require_once __DIR__ . '/../api_helper.php';
+require_once __DIR__ . '/api_helper.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     sendError('Method not allowed', 405);
 }
 
-// 1. Fetch Profile
-$profileRes = $conn->query("SELECT * FROM profile WHERE id = 1");
-$profile = $profileRes ? $profileRes->fetch_assoc() : null;
+ensureProjectsViewExists($conn);
 
-// 2. Fetch Skills grouped by Category
-$skillsRes = $conn->query("SELECT * FROM skills ORDER BY sort_order ASC, id ASC");
-$skillsGrouped = [];
-if ($skillsRes) {
-    while ($row = $skillsRes->fetch_assoc()) {
-        $cat = trim($row['category']);
+try {
+    // 1. Fetch Profile
+    $profileStmt = $conn->query('SELECT * FROM profile WHERE id = 1 LIMIT 1');
+    $profile = ($profileStmt ? $profileStmt->fetch() : null) ?: null;
+
+    // 2. Fetch Skills grouped by Category
+    $skillsStmt = $conn->query('SELECT * FROM skills ORDER BY sort_order ASC, id ASC');
+    $skillRows = $skillsStmt ? $skillsStmt->fetchAll() : [];
+    $skillsGrouped = [];
+
+    foreach ($skillRows as $row) {
+        $cat = trim((string)($row['category'] ?? 'OTHER'));
         if (!isset($skillsGrouped[$cat])) {
             $skillsGrouped[$cat] = [];
         }
         $skillsGrouped[$cat][] = [
             'id'         => (int)$row['id'],
-            'name'       => $row['name'],
-            'category'   => $row['category'],
-            'icon'       => $row['icon'] ?? '',
-            'sort_order' => (int)$row['sort_order']
+            'name'       => (string)$row['name'],
+            'category'   => (string)$row['category'],
+            'icon'       => (string)($row['icon'] ?? ''),
+            'sort_order' => (int)($row['sort_order'] ?? 0)
         ];
     }
-}
 
-$skillsList = [];
-foreach ($skillsGrouped as $category => $items) {
-    $skillsList[] = [
-        'category' => $category,
-        'items'    => $items
-    ];
-}
+    $skillsList = [];
+    foreach ($skillsGrouped as $category => $items) {
+        $skillsList[] = [
+            'category' => $category,
+            'items'    => $items
+        ];
+    }
 
-// 3. Fetch Projects from SQL VIEW v_portfolio_projects
-$projectsRes = $conn->query("SELECT * FROM v_portfolio_projects ORDER BY id DESC");
-$projects = [];
-if ($projectsRes) {
-    while ($row = $projectsRes->fetch_assoc()) {
+    // 3. Fetch Projects from SQL VIEW v_portfolio_projects
+    $projectsStmt = $conn->query('SELECT * FROM v_portfolio_projects ORDER BY id DESC');
+    $projectRows = $projectsStmt ? $projectsStmt->fetchAll() : [];
+    $projects = [];
+
+    foreach ($projectRows as $row) {
         $formatted = formatProjectRow($row);
         $projects[] = [
             'id'            => $formatted['id'],
@@ -60,34 +64,40 @@ if ($projectsRes) {
             'has_live_demo' => $formatted['has_live_demo']
         ];
     }
-}
 
-// 4. Fetch Experiences
-$experiencesRes = $conn->query("SELECT * FROM experiences ORDER BY sort_order ASC, id DESC");
-$experiences = [];
-if ($experiencesRes) {
-    while ($row = $experiencesRes->fetch_assoc()) {
-        $experiences[] = [
-            'id'           => (int)$row['id'],
-            'role_title'   => $row['role_title'],
-            'organization' => $row['organization'],
-            'period'       => $row['period'],
-            'description'  => $row['description'],
-            'type'         => $row['type']
-        ];
+    // 4. Fetch Experiences (graceful empty fallback if table is optional)
+    $experiences = [];
+    try {
+        $expStmt = $conn->query('SELECT * FROM experiences ORDER BY sort_order ASC, id DESC');
+        $expRows = $expStmt ? $expStmt->fetchAll() : [];
+        foreach ($expRows as $row) {
+            $experiences[] = [
+                'id'           => (int)$row['id'],
+                'role_title'   => (string)($row['role_title'] ?? ''),
+                'organization' => (string)($row['organization'] ?? ''),
+                'period'       => (string)($row['period'] ?? ''),
+                'description'  => (string)($row['description'] ?? ''),
+                'type'         => (string)($row['type'] ?? 'experience')
+            ];
+        }
+    } catch (PDOException $e) {
+        $experiences = [];
     }
-}
 
-sendJson([
-    'success' => true,
-    'source'  => [
-        'projects' => 'v_portfolio_projects'
-    ],
-    'data'    => [
-        'profile'     => $profile,
-        'skills'      => $skillsList,
-        'all_skills'  => $skillsRes ? $skillsGrouped : [],
-        'projects'    => $projects,
-        'experiences' => $experiences
-    ]
-]);
+    sendJson([
+        'success' => true,
+        'source'  => [
+            'projects' => 'v_portfolio_projects'
+        ],
+        'data'    => [
+            'profile'     => $profile,
+            'skills'      => $skillsList,
+            'all_skills'  => $skillsGrouped,
+            'projects'    => $projects,
+            'experiences' => $experiences
+        ]
+    ]);
+} catch (PDOException $e) {
+    error_log('Portfolio API error: ' . $e->getMessage());
+    sendError('Failed to load portfolio data.', 500);
+}

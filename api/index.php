@@ -1,7 +1,7 @@
 <?php
 // Optional direct JSON format query support (e.g. index.php?format=json)
 if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
-    require __DIR__ . '/api/projects.php';
+    require __DIR__ . '/projects.php';
     exit();
 }
 ?>
@@ -248,7 +248,7 @@ if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
     </footer>
 
     <!-- External JavaScript Scripts Only -->
-    <script src="/javascript/skill-icons.js?v=<?= filemtime(__DIR__ . '/javascript/skill-icons.js') ?>"></script>
-    <script src="/javascript/main.js?v=<?= filemtime(__DIR__ . '/javascript/main.js') ?>"></script>
+    <script src="/javascript/skill-icons.js?v=<?= @filemtime(__DIR__ . '/../javascript/skill-icons.js') ?: '1' ?>"></script>
+    <script src="/javascript/main.js?v=<?= @filemtime(__DIR__ . '/../javascript/main.js') ?: '1' ?>"></script>
 </body>
 </html>

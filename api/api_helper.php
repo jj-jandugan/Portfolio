@@ -92,8 +92,8 @@ function sendSuccess(string $message = 'Success', $data = null, int $statusCode 
  * Guard Admin CMS mutation endpoints (POST / PUT / DELETE) with PHP Session PIN Auth
  * (Also accepts optional X-Admin-Pin header or admin_pin payload field for Postman)
  */
-function requireAdminPinAuth(mysqli $conn, ?array $payload = null): void {
-    if (isAdminUnlocked()) {
+function requireAdminPinAuth(PDO $conn, ?array $payload = null): void {
+    if (isAdminUnlocked($conn)) {
         return;
     }
 

@@ -5,6 +5,7 @@
 
 let cmsProjectsCache = new Map();
 let previewObjectUrl = null;
+const CMS_API_BASE = /\/api(\/|$)/.test(window.location.pathname) ? '.' : 'api';
 
 document.addEventListener('DOMContentLoaded', () => {
     // 1. Initialize Collapsible Sidebar (> Toggle)
@@ -86,7 +87,7 @@ async function loadSkillsCMS() {
     if (!container) return;
 
     try {
-        const res = await fetch('api/skills.php', { credentials: 'same-origin' });
+        const res = await fetch(`${CMS_API_BASE}/skills.php`, { credentials: 'same-origin' });
         const json = await res.json();
 
         if (json.success && Array.isArray(json.data)) {
@@ -304,7 +305,7 @@ async function submitInlineSkill(catIdSafe, category) {
     }
 
     try {
-        const res = await fetch('api/skills.php', {
+        const res = await fetch(`${CMS_API_BASE}/skills.php`, {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
@@ -333,7 +334,7 @@ async function deleteSkill(id, name) {
     }
 
     try {
-        const res = await fetch(`api/skills.php?id=${encodeURIComponent(id)}`, {
+        const res = await fetch(`${CMS_API_BASE}/skills.php?id=${encodeURIComponent(id)}`, {
             method: 'DELETE',
             credentials: 'same-origin'
         });
@@ -361,7 +362,7 @@ async function loadProjectsCMS() {
     if (!listEl) return;
 
     try {
-        const res = await fetch('api/projects.php', { credentials: 'same-origin' });
+        const res = await fetch(`${CMS_API_BASE}/projects.php`, { credentials: 'same-origin' });
         const json = await res.json();
 
         if (json.success && Array.isArray(json.data)) {
@@ -591,7 +592,7 @@ function bindProjectForm() {
 
         try {
             // Send POST with multipart/form-data so PHP populates $_POST and $_FILES['project_image']
-            const res = await fetch('api/projects.php', {
+            const res = await fetch(`${CMS_API_BASE}/projects.php`, {
                 method: 'POST',
                 credentials: 'same-origin',
                 body: formData
@@ -722,7 +723,7 @@ async function deleteProject(id, title) {
     }
 
     try {
-        const res = await fetch(`api/projects.php?id=${encodeURIComponent(id)}`, {
+        const res = await fetch(`${CMS_API_BASE}/projects.php?id=${encodeURIComponent(id)}`, {
             method: 'DELETE',
             credentials: 'same-origin'
         });
@@ -772,7 +773,7 @@ function bindProfileForm() {
         submitBtn.disabled = true;
 
         try {
-            const res = await fetch('api/profile.php', {
+            const res = await fetch(`${CMS_API_BASE}/profile.php`, {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
@@ -818,7 +819,7 @@ function bindLockButtons() {
         link.addEventListener('click', async (e) => {
             e.preventDefault();
             try {
-                await fetch('api/pin.php', {
+                await fetch(`${CMS_API_BASE}/pin.php`, {
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },
@@ -893,7 +894,7 @@ function bindPinSecurityForms() {
             if (saveRecBtn) saveRecBtn.disabled = true;
 
             try {
-                const res = await fetch('api/pin.php', {
+                const res = await fetch(`${CMS_API_BASE}/pin.php`, {
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },
@@ -940,7 +941,7 @@ function bindPinSecurityForms() {
             if (saveBtn) saveBtn.disabled = true;
 
             try {
-                const res = await fetch('api/pin.php', {
+                const res = await fetch(`${CMS_API_BASE}/pin.php`, {
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },

@@ -1,6 +1,32 @@
 <?php
-// Read Supabase Transaction Pooler URL injected by Vercel
-$postgresUrl = getenv('POSTGRES_URL') ?: ($_ENV['POSTGRES_URL'] ?? getenv('DATABASE_URL'));
+/**
+ * Database Connection (Supabase PostgreSQL via PDO on Vercel + Local MySQL Fallback)
+ * & Portfolio / Admin PIN Auth Helpers
+ */
+
+if (!defined('PROJECT_UPLOAD_MAX_BYTES')) {
+    define('PROJECT_UPLOAD_MAX_BYTES', 5 * 1024 * 1024); // 5 MB max upload size
+}
+
+if (!defined('ADMIN_DEFAULT_PIN')) {
+    define('ADMIN_DEFAULT_PIN', '1234');
+}
+
+if (!defined('ADMIN_MASTER_RECOVERY_KEY')) {
+    define('ADMIN_MASTER_RECOVERY_KEY', 'SENTINEL-RESET');
+}
+
+if (!defined('ADMIN_AUTH_COOKIE_NAME')) {
+    define('ADMIN_AUTH_COOKIE_NAME', 'sentinel_admin_auth');
+}
+
+// Read Supabase / Vercel Postgres connection URL
+$postgresUrl = getenv('POSTGRES_URL')
+    ?: ($_ENV['POSTGRES_URL'] ?? '')
+    ?: getenv('DATABASE_URL')
+    ?: ($_ENV['DATABASE_URL'] ?? '')
+    ?: getenv('SUPABASE_DB_URL')
+    ?: ($_ENV['SUPABASE_DB_URL'] ?? '');
 
 $conn = null;
 
@@ -10,10 +36,18 @@ try {
         $host   = $parts['host'] ?? '';
         $port   = $parts['port'] ?? 6543;
         $dbname = ltrim($parts['path'] ?? '/postgres', '/');
-        $user   = $parts['user'] ?? '';
-        $pass   = $parts['pass'] ?? '';
+        $user   = isset($parts['user']) ? rawurldecode($parts['user']) : '';
+        $pass   = isset($parts['pass']) ? rawurldecode($parts['pass']) : '';
 
-        $dsn = "pgsql:host={$host};port={$port};dbname={$dbname};sslmode=require";
+        $sslmode = 'require';
+        if (!empty($parts['query'])) {
+            parse_str($parts['query'], $qParams);
+            if (!empty($qParams['sslmode'])) {
+                $sslmode = $qParams['sslmode'];
+            }
+        }
+
+        $dsn = "pgsql:host={$host};port={$port};dbname={$dbname};sslmode={$sslmode}";
 
         $conn = new PDO($dsn, $user, $pass, [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
@@ -34,72 +68,806 @@ try {
         );
     }
 
-    // Alias $pdo in case any API endpoint references $pdo instead of $conn
+    // Alias $pdo in case any endpoint references $pdo instead of $conn
     $pdo = $conn;
 } catch (PDOException $e) {
     error_log('Database connection failed: ' . $e->getMessage());
-    http_response_code(500);
-    die(json_encode(['error' => 'Database connection failed.']));
+    if (defined('IS_API_REQUEST') && IS_API_REQUEST) {
+        if (!headers_sent()) {
+            header('Content-Type: application/json; charset=utf-8', true, 500);
+        }
+        echo json_encode([
+            'success' => false,
+            'error'   => 'Database connection failed.'
+        ]);
+        exit();
+    }
+    if (!headers_sent()) {
+        http_response_code(500);
+    }
+    die('Database connection failed. Please check your POSTGRES_URL / database configuration.');
 }
 
-if (!function_exists('startAdminSession')) {
-    function startAdminSession(): void
-    {
-        if (session_status() === PHP_SESSION_NONE) {
-            $isSecure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-                || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+/**
+ * Return current PDO driver ('pgsql' or 'mysql')
+ */
+function getDbDriver(PDO $conn): string {
+    return strtolower((string)$conn->getAttribute(PDO::ATTR_DRIVER_NAME));
+}
 
+/**
+ * Execute an INSERT statement and reliably return the new integer primary key
+ * Works on Supabase PostgreSQL Transaction Pooler (RETURNING id) and MySQL (lastInsertId)
+ */
+function pdoInsertAndGetId(PDO $conn, string $sql, array $params = []): int {
+    if (getDbDriver($conn) === 'pgsql') {
+        $sqlWithReturning = rtrim($sql, " \t\n\r\0\x0B;") . ' RETURNING id';
+        $stmt = $conn->prepare($sqlWithReturning);
+        $stmt->execute($params);
+        $row = $stmt->fetch();
+        return isset($row['id']) ? (int)$row['id'] : 0;
+    }
+
+    $stmt = $conn->prepare($sql);
+    $stmt->execute($params);
+    return (int)$conn->lastInsertId();
+}
+
+/**
+ * Ensure v_portfolio_projects SQL VIEW exists (auto-creates if missing in Supabase/MySQL)
+ */
+function ensureProjectsViewExists(PDO $conn): void {
+    static $checked = false;
+    if ($checked) {
+        return;
+    }
+    $checked = true;
+
+    try {
+        $conn->query('SELECT id FROM v_portfolio_projects LIMIT 1');
+        return;
+    } catch (PDOException $e) {
+        // View might not exist yet; attempt to create it
+    }
+
+    $viewSql = "CREATE OR REPLACE VIEW v_portfolio_projects AS
+        SELECT
+            p.id,
+            p.title,
+            COALESCE(p.description, '') AS description,
+            COALESCE(NULLIF(TRIM(p.image_url), ''), '') AS image_url,
+            COALESCE(p.tags, '') AS tags,
+            COALESCE(NULLIF(TRIM(p.github_url), ''), '') AS github_url,
+            COALESCE(NULLIF(TRIM(p.demo_url), ''), '') AS demo_url,
+            CASE
+                WHEN p.tags IS NULL OR TRIM(p.tags) = '' THEN 0
+                ELSE (CHAR_LENGTH(TRIM(p.tags)) - CHAR_LENGTH(REPLACE(TRIM(p.tags), ',', '')) + 1)
+            END AS tag_count,
+            CASE
+                WHEN p.demo_url IS NOT NULL AND TRIM(p.demo_url) <> '' THEN 1
+                ELSE 0
+            END AS has_live_demo
+        FROM projects p
+        ORDER BY p.id DESC";
+
+    try {
+        $conn->exec($viewSql);
+    } catch (PDOException $e) {
+        error_log('Could not auto-create v_portfolio_projects view: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Validate and store an uploaded project banner image.
+ * - On writable local disk (XAMPP): stores in img/project_<ts>_<rand>.<ext>
+ * - On read-only serverless filesystem (Vercel): encodes as data:<mime>;base64,... stored in DB
+ *
+ * @return array{uploaded: bool, path: ?string, error: ?string}
+ */
+function handleProjectImageUpload(string $fieldName = 'project_image', ?PDO $dbConn = null): array {
+    if (!isset($_FILES[$fieldName]) || !is_array($_FILES[$fieldName])) {
+        return ['uploaded' => false, 'path' => null, 'error' => null];
+    }
+
+    $file = $_FILES[$fieldName];
+    $errCode = $file['error'] ?? UPLOAD_ERR_NO_FILE;
+
+    if ($errCode === UPLOAD_ERR_NO_FILE) {
+        return ['uploaded' => false, 'path' => null, 'error' => null];
+    }
+
+    if ($errCode !== UPLOAD_ERR_OK) {
+        $errorMessages = [
+            UPLOAD_ERR_INI_SIZE   => 'Uploaded image exceeds server upload_max_filesize limit.',
+            UPLOAD_ERR_FORM_SIZE  => 'Uploaded image exceeds maximum form file size.',
+            UPLOAD_ERR_PARTIAL    => 'Image upload was interrupted (partial upload).',
+            UPLOAD_ERR_NO_TMP_DIR => 'Server missing temporary upload folder.',
+            UPLOAD_ERR_CANT_WRITE => 'Server failed to write uploaded image to disk.',
+            UPLOAD_ERR_EXTENSION  => 'A PHP extension stopped the file upload.'
+        ];
+        $msg = $errorMessages[$errCode] ?? 'Unknown upload error occurred.';
+        return ['uploaded' => false, 'path' => null, 'error' => $msg];
+    }
+
+    $tmpPath = $file['tmp_name'] ?? '';
+    $fileSize = (int)($file['size'] ?? 0);
+
+    if ($tmpPath === '' || !is_file($tmpPath)) {
+        return ['uploaded' => false, 'path' => null, 'error' => 'Temporary upload file could not be read.'];
+    }
+
+    if ($fileSize <= 0) {
+        return ['uploaded' => false, 'path' => null, 'error' => 'Uploaded image file is empty.'];
+    }
+
+    if ($fileSize > PROJECT_UPLOAD_MAX_BYTES) {
+        return ['uploaded' => false, 'path' => null, 'error' => 'Image file is too large. Maximum allowed size is 5 MB.'];
+    }
+
+    $imageInfo = @getimagesize($tmpPath);
+    if ($imageInfo === false || empty($imageInfo['mime'])) {
+        return ['uploaded' => false, 'path' => null, 'error' => 'Invalid file content. Please upload a valid JPG, PNG, WEBP, or GIF image.'];
+    }
+
+    $detectedMime = strtolower($imageInfo['mime']);
+    if (class_exists('finfo')) {
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $finfoMime = strtolower((string)$finfo->file($tmpPath));
+        if ($finfoMime !== '' && $finfoMime !== $detectedMime) {
+            return ['uploaded' => false, 'path' => null, 'error' => 'Image MIME type mismatch detected.'];
+        }
+    }
+
+    $allowedMimes = [
+        'image/jpeg' => 'jpg',
+        'image/png'  => 'png',
+        'image/webp' => 'webp',
+        'image/gif'  => 'gif'
+    ];
+
+    if (!isset($allowedMimes[$detectedMime])) {
+        return [
+            'uploaded' => false,
+            'path'     => null,
+            'error'    => 'Unsupported image type (' . $detectedMime . '). Allowed formats: JPG, PNG, WEBP, GIF.'
+        ];
+    }
+
+    $isVercelServerless = (bool)(getenv('VERCEL') || ($_ENV['VERCEL'] ?? false));
+    $extension = $allowedMimes[$detectedMime];
+    $imgDir = __DIR__ . DIRECTORY_SEPARATOR . 'img';
+
+    if (!$isVercelServerless) {
+        if (!is_dir($imgDir)) {
+            @mkdir($imgDir, 0755, true);
+        }
+        if (is_dir($imgDir) && is_writable($imgDir)) {
+            $filename = 'project_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $extension;
+            $destination = $imgDir . DIRECTORY_SEPARATOR . $filename;
+            $moved = is_uploaded_file($tmpPath) ? @move_uploaded_file($tmpPath, $destination) : false;
+            if ($moved) {
+                return [
+                    'uploaded' => true,
+                    'path'     => 'img/' . $filename,
+                    'error'    => null
+                ];
+            }
+        }
+    }
+
+    // Serverless fallback (Vercel read-only filesystem): store base64 Data URI in PostgreSQL TEXT column
+    $connToUse = $dbConn ?? ($GLOBALS['conn'] ?? null);
+    if ($connToUse instanceof PDO && getDbDriver($connToUse) === 'pgsql') {
+        try {
+            // Ensure image_url column in projects (and dependent view) supports TEXT length
+            $colStmt = $connToUse->query(
+                "SELECT data_type FROM information_schema.columns WHERE table_name = 'projects' AND column_name = 'image_url' LIMIT 1"
+            );
+            $colRow = $colStmt ? $colStmt->fetch() : null;
+            if ($colRow && strtolower((string)$colRow['data_type']) !== 'text') {
+                $connToUse->exec('DROP VIEW IF EXISTS v_portfolio_projects');
+                $connToUse->exec('ALTER TABLE projects ALTER COLUMN image_url TYPE TEXT');
+                ensureProjectsViewExists($connToUse);
+            }
+        } catch (PDOException $e) {
+            error_log('Notice checking image_url column type: ' . $e->getMessage());
+        }
+    }
+
+    $rawBytes = @file_get_contents($tmpPath);
+    if ($rawBytes === false || $rawBytes === '') {
+        return ['uploaded' => false, 'path' => null, 'error' => 'Failed to read uploaded image bytes.'];
+    }
+
+    return [
+        'uploaded' => true,
+        'path'     => 'data:' . $detectedMime . ';base64,' . base64_encode($rawBytes),
+        'error'    => null
+    ];
+}
+
+/**
+ * Normalize a project record returned from v_portfolio_projects VIEW
+ */
+function formatProjectRow(array $row): array {
+    $rawTags = (string)($row['tags'] ?? '');
+    $tagsList = array_values(array_filter(array_map('trim', explode(',', $rawTags)), static function ($t) {
+        return $t !== '';
+    }));
+
+    return [
+        'id'            => (int)($row['id'] ?? 0),
+        'title'         => (string)($row['title'] ?? ''),
+        'description'   => (string)($row['description'] ?? ''),
+        'image_url'     => (string)($row['image_url'] ?? ''),
+        'tags'          => $rawTags,
+        'tags_list'     => $tagsList,
+        'tag_count'     => isset($row['tag_count']) ? (int)$row['tag_count'] : count($tagsList),
+        'github_url'    => (string)($row['github_url'] ?? ''),
+        'demo_url'      => (string)($row['demo_url'] ?? ''),
+        'has_live_demo' => isset($row['has_live_demo'])
+            ? ((int)$row['has_live_demo'] === 1 || $row['has_live_demo'] === true)
+            : (trim((string)($row['demo_url'] ?? '')) !== '')
+    ];
+}
+
+/**
+ * ============================================================================
+ * Admin PIN Session, Stateless Vercel Cookie & Recovery Email Helpers (PDO)
+ * ============================================================================
+ */
+
+function isHttpsRequest(): bool {
+    return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+}
+
+function startAdminSession(): void {
+    if (session_status() === PHP_SESSION_NONE) {
+        if (!headers_sent()) {
             session_set_cookie_params([
                 'lifetime' => 0,
                 'path'     => '/',
-                'secure'   => $isSecure,
+                'secure'   => isHttpsRequest(),
                 'httponly' => true,
                 'samesite' => 'Lax',
             ]);
-            session_start();
         }
+        @session_start();
     }
 }
 
-if (!function_exists('ensureAdminAuthRow')) {
-    function ensureAdminAuthRow(PDO $conn): array
-    {
+function ensureAdminAuthRow(PDO $conn): array {
+    $driver = getDbDriver($conn);
+
+    try {
         $stmt = $conn->query('SELECT * FROM admin_auth WHERE id = 1 LIMIT 1');
-        $row  = $stmt->fetch();
-
-        if (!$row) {
-            $defaultPinHash      = password_hash('1234', PASSWORD_DEFAULT);
-            $defaultRecoveryHash = password_hash('SENTINEL-RECOVERY', PASSWORD_DEFAULT);
-
-            $insert = $conn->prepare(
-                'INSERT INTO admin_auth (id, pin_hash, recovery_email, recovery_question, recovery_answer_hash, is_default_pin)
-                 VALUES (1, :pin_hash, :recovery_email, :recovery_question, :recovery_answer_hash, 1)'
+        $row  = $stmt ? $stmt->fetch() : false;
+    } catch (PDOException $e) {
+        // Auto-create admin_auth table if not yet created in Supabase / MySQL
+        if ($driver === 'pgsql') {
+            $conn->exec(
+                "CREATE TABLE IF NOT EXISTS admin_auth (
+                    id SMALLINT PRIMARY KEY DEFAULT 1,
+                    pin_hash VARCHAR(255) NOT NULL,
+                    recovery_email VARCHAR(150) NOT NULL DEFAULT '',
+                    recovery_question VARCHAR(255) NOT NULL DEFAULT 'What is your Admin Recovery Key?',
+                    recovery_answer_hash VARCHAR(255) NOT NULL DEFAULT '',
+                    is_default_pin SMALLINT NOT NULL DEFAULT 1,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )"
             );
-            $insert->execute([
-                ':pin_hash'             => $defaultPinHash,
-                ':recovery_email'       => 'jjjandugan0622@gmail.com',
-                ':recovery_question'    => 'What is your Admin Recovery Key?',
-                ':recovery_answer_hash' => $defaultRecoveryHash,
-            ]);
-
-            $stmt = $conn->query('SELECT * FROM admin_auth WHERE id = 1 LIMIT 1');
-            $row  = $stmt->fetch();
+        } else {
+            $conn->exec(
+                "CREATE TABLE IF NOT EXISTS admin_auth (
+                    id TINYINT(1) NOT NULL DEFAULT 1,
+                    pin_hash VARCHAR(255) NOT NULL,
+                    recovery_email VARCHAR(150) NOT NULL DEFAULT '',
+                    recovery_question VARCHAR(255) NOT NULL DEFAULT 'What is your Admin Recovery Key?',
+                    recovery_answer_hash VARCHAR(255) NOT NULL DEFAULT '',
+                    is_default_pin TINYINT(1) NOT NULL DEFAULT 1,
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    PRIMARY KEY (id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+            );
         }
+        $row = false;
+    }
 
-        return $row ?: [];
+    // Ensure recovery_email column exists if upgrading from an older table definition
+    if (is_array($row) && !array_key_exists('recovery_email', $row)) {
+        try {
+            $conn->exec("ALTER TABLE admin_auth ADD COLUMN recovery_email VARCHAR(150) NOT NULL DEFAULT ''");
+            $stmt = $conn->query('SELECT * FROM admin_auth WHERE id = 1 LIMIT 1');
+            $row  = $stmt ? $stmt->fetch() : false;
+        } catch (PDOException $e) {
+            $row['recovery_email'] = '';
+        }
+    }
+
+    if (!$row) {
+        $defaultPinHash      = password_hash(ADMIN_DEFAULT_PIN, PASSWORD_DEFAULT);
+        $defaultRecoveryHash = password_hash(strtolower(ADMIN_MASTER_RECOVERY_KEY), PASSWORD_DEFAULT);
+
+        $insert = $conn->prepare(
+            'INSERT INTO admin_auth (id, pin_hash, recovery_email, recovery_question, recovery_answer_hash, is_default_pin)
+             VALUES (1, :pin_hash, :recovery_email, :recovery_question, :recovery_answer_hash, 1)'
+        );
+        $insert->execute([
+            ':pin_hash'             => $defaultPinHash,
+            ':recovery_email'       => '',
+            ':recovery_question'    => 'What is your Admin Recovery Key?',
+            ':recovery_answer_hash' => $defaultRecoveryHash,
+        ]);
+
+        $stmt = $conn->query('SELECT * FROM admin_auth WHERE id = 1 LIMIT 1');
+        $row  = $stmt ? $stmt->fetch() : false;
+    }
+
+    return is_array($row) ? $row : [
+        'id'                   => 1,
+        'pin_hash'             => password_hash(ADMIN_DEFAULT_PIN, PASSWORD_DEFAULT),
+        'recovery_email'       => '',
+        'recovery_question'    => 'What is your Admin Recovery Key?',
+        'recovery_answer_hash' => '',
+        'is_default_pin'       => 1,
+    ];
+}
+
+function getAdminCookieSigningKey(PDO $conn): string {
+    $auth = ensureAdminAuthRow($conn);
+    $pinHash = (string)($auth['pin_hash'] ?? '');
+    $envSalt = (string)(getenv('POSTGRES_URL') ?: ($_ENV['POSTGRES_URL'] ?? 'sentinel-local-key'));
+    return hash('sha256', $pinHash . '|sentinel-cms|' . $envSalt);
+}
+
+function isValidPinFormat(string $pin): bool {
+    return (bool)preg_match('/^\d{4,8}$/', $pin);
+}
+
+function isAdminUnlocked(?PDO $dbConn = null): bool {
+    startAdminSession();
+    if (!empty($_SESSION['admin_pin_verified']) && $_SESSION['admin_pin_verified'] === true) {
+        return true;
+    }
+
+    // Stateless signed HttpOnly cookie fallback for Vercel Serverless multi-instance PHP
+    $token = trim((string)($_COOKIE[ADMIN_AUTH_COOKIE_NAME] ?? ''));
+    $connToUse = $dbConn ?? ($GLOBALS['conn'] ?? null);
+    if ($token !== '' && ($connToUse instanceof PDO) && strpos($token, '.') !== false) {
+        [$expiresStr, $sig] = explode('.', $token, 2);
+        $expires = (int)$expiresStr;
+        if ($expires > time() && $sig !== '') {
+            $expected = hash_hmac('sha256', (string)$expires, getAdminCookieSigningKey($connToUse));
+            if (hash_equals($expected, $sig)) {
+                $_SESSION['admin_pin_verified'] = true;
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+function markAdminUnlocked(?PDO $dbConn = null): void {
+    startAdminSession();
+    if (!headers_sent()) {
+        @session_regenerate_id(true);
+    }
+    $_SESSION['admin_pin_verified'] = true;
+    $_SESSION['admin_unlocked_at'] = time();
+    clearFailedPinAttempts();
+
+    $connToUse = $dbConn ?? ($GLOBALS['conn'] ?? null);
+    if (!headers_sent() && ($connToUse instanceof PDO)) {
+        $expires = time() + (12 * 3600); // 12-hour admin session
+        $sig = hash_hmac('sha256', (string)$expires, getAdminCookieSigningKey($connToUse));
+        setcookie(ADMIN_AUTH_COOKIE_NAME, $expires . '.' . $sig, [
+            'expires'  => $expires,
+            'path'     => '/',
+            'secure'   => isHttpsRequest(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+        $_COOKIE[ADMIN_AUTH_COOKIE_NAME] = $expires . '.' . $sig;
     }
 }
 
-if (!function_exists('getMaskedAdminEmailHint')) {
-    function getMaskedAdminEmailHint(?string $email): string
-    {
-        $email = trim((string) $email);
-        if ($email === '' || strpos($email, '@') === false) {
-            return 'No recovery email configured';
-        }
-
-        [$local, $domain] = explode('@', $email, 2);
-        $visible = substr($local, 0, min(2, strlen($local)));
-        return $visible . str_repeat('*', max(3, strlen($local) - strlen($visible))) . '@' . $domain;
+function lockAdminSession(): void {
+    startAdminSession();
+    unset($_SESSION['admin_pin_verified'], $_SESSION['admin_unlocked_at']);
+    if (!headers_sent()) {
+        @session_regenerate_id(true);
+        setcookie(ADMIN_AUTH_COOKIE_NAME, '', [
+            'expires'  => time() - 3600,
+            'path'     => '/',
+            'secure'   => isHttpsRequest(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
     }
+    unset($_COOKIE[ADMIN_AUTH_COOKIE_NAME]);
+}
+
+function checkPinRateLimit(): int {
+    startAdminSession();
+    $lockUntil = isset($_SESSION['pin_lockout_until']) ? (int)$_SESSION['pin_lockout_until'] : 0;
+    if ($lockUntil > time()) {
+        return $lockUntil - time();
+    }
+    if ($lockUntil > 0 && $lockUntil <= time()) {
+        unset($_SESSION['pin_lockout_until'], $_SESSION['pin_failed_attempts']);
+    }
+    return 0;
+}
+
+function recordFailedPinAttempt(): int {
+    startAdminSession();
+    $attempts = isset($_SESSION['pin_failed_attempts']) ? ((int)$_SESSION['pin_failed_attempts'] + 1) : 1;
+    $_SESSION['pin_failed_attempts'] = $attempts;
+
+    if ($attempts >= 5) {
+        $_SESSION['pin_lockout_until'] = time() + 60;
+        return 60;
+    }
+    return 0;
+}
+
+function clearFailedPinAttempts(): void {
+    startAdminSession();
+    unset($_SESSION['pin_failed_attempts'], $_SESSION['pin_lockout_until']);
+}
+
+function verifyAdminPin(PDO $conn, string $pin): bool {
+    $pin = trim($pin);
+    if (!isValidPinFormat($pin)) {
+        return false;
+    }
+    $auth = ensureAdminAuthRow($conn);
+    return password_verify($pin, (string)($auth['pin_hash'] ?? ''));
+}
+
+function updateAdminPin(PDO $conn, string $newPin): bool {
+    $newPin = trim($newPin);
+    if (!isValidPinFormat($newPin)) {
+        return false;
+    }
+    ensureAdminAuthRow($conn);
+    $newHash = password_hash($newPin, PASSWORD_DEFAULT);
+    $stmt = $conn->prepare('UPDATE admin_auth SET pin_hash = :pin_hash, is_default_pin = 0 WHERE id = 1');
+    return $stmt->execute([':pin_hash' => $newHash]);
+}
+
+function getPublicProfileEmails(PDO $conn): array {
+    try {
+        $stmt = $conn->query('SELECT email, gmail_url FROM profile WHERE id = 1 LIMIT 1');
+        $profileRow = $stmt ? $stmt->fetch() : null;
+    } catch (PDOException $e) {
+        $profileRow = null;
+    }
+
+    $emails = [];
+    $primary = strtolower(trim((string)($profileRow['email'] ?? '')));
+    if ($primary !== '') {
+        $emails[] = $primary;
+    }
+
+    $gmail = strtolower(trim((string)preg_replace('/^mailto:/i', '', (string)($profileRow['gmail_url'] ?? ''))));
+    if ($gmail !== '' && strpos($gmail, '@') !== false && !in_array($gmail, $emails, true)) {
+        $emails[] = $gmail;
+    }
+
+    return $emails;
+}
+
+function isSameAsProfileEmail(PDO $conn, string $candidateEmail): bool {
+    $clean = strtolower(trim($candidateEmail));
+    if ($clean === '') {
+        return false;
+    }
+    foreach (getPublicProfileEmails($conn) as $pubEmail) {
+        if (hash_equals($pubEmail, $clean)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function updateAdminRecoveryEmail(PDO $conn, string $recoveryEmail): array {
+    $cleanEmail = trim($recoveryEmail);
+    if ($cleanEmail === '' || !filter_var($cleanEmail, FILTER_VALIDATE_EMAIL)) {
+        return ['ok' => false, 'error' => 'Please enter a valid recovery email address.'];
+    }
+
+    if (isSameAsProfileEmail($conn, $cleanEmail)) {
+        return ['ok' => false, 'error' => 'Recovery email must be different from your public profile email.'];
+    }
+
+    ensureAdminAuthRow($conn);
+    $stmt = $conn->prepare('UPDATE admin_auth SET recovery_email = :email WHERE id = 1');
+    $ok = $stmt->execute([':email' => $cleanEmail]);
+
+    if (!$ok) {
+        return ['ok' => false, 'error' => 'Failed to save recovery email.'];
+    }
+
+    return ['ok' => true, 'error' => null];
+}
+
+function verifyPinRecovery(PDO $conn, string $emailInput): array {
+    $cleanEmail = strtolower(trim($emailInput));
+
+    if ($cleanEmail === '' || !filter_var($cleanEmail, FILTER_VALIDATE_EMAIL)) {
+        return ['ok' => false, 'is_auth_failure' => false, 'error' => 'Please enter a valid recovery email address.'];
+    }
+
+    if (isSameAsProfileEmail($conn, $cleanEmail)) {
+        return [
+            'ok'              => false,
+            'is_auth_failure' => false,
+            'error'           => 'Recovery email must be different from your public profile email.'
+        ];
+    }
+
+    $auth = ensureAdminAuthRow($conn);
+    $storedRecoveryEmail = strtolower(trim((string)($auth['recovery_email'] ?? '')));
+
+    // Note: if an older seed set recovery_email equal to the public profile email, treat it as unconfigured
+    if ($storedRecoveryEmail !== '' && isSameAsProfileEmail($conn, $storedRecoveryEmail)) {
+        $storedRecoveryEmail = '';
+    }
+
+    if ($storedRecoveryEmail !== '') {
+        if (!hash_equals($storedRecoveryEmail, $cleanEmail)) {
+            return [
+                'ok'              => false,
+                'is_auth_failure' => true,
+                'error'           => 'Incorrect recovery email address.'
+            ];
+        }
+        return ['ok' => true, 'is_auth_failure' => false, 'error' => null];
+    }
+
+    if ((int)($auth['is_default_pin'] ?? 0) === 1) {
+        $saved = updateAdminRecoveryEmail($conn, $cleanEmail);
+        if (!$saved['ok']) {
+            return ['ok' => false, 'is_auth_failure' => false, 'error' => $saved['error']];
+        }
+        return ['ok' => true, 'is_auth_failure' => false, 'error' => null];
+    }
+
+    return [
+        'ok'              => false,
+        'is_auth_failure' => false,
+        'error'           => 'No recovery email is configured yet.'
+    ];
+}
+
+/**
+ * Accepts either a PDO connection (fetches recovery_email from admin_auth)
+ * or an email string / null directly, returning a masked hint like "re***@domain.com"
+ * (or "" when no distinct recovery email is configured).
+ *
+ * @param PDO|string|null $connOrEmail
+ */
+function getMaskedAdminEmailHint($connOrEmail): string {
+    $email = '';
+    if ($connOrEmail instanceof PDO) {
+        $auth = ensureAdminAuthRow($connOrEmail);
+        $candidate = trim((string)($auth['recovery_email'] ?? ''));
+        if ($candidate !== '' && !isSameAsProfileEmail($connOrEmail, $candidate)) {
+            $email = $candidate;
+        }
+    } elseif (is_string($connOrEmail)) {
+        $email = trim($connOrEmail);
+    }
+
+    if ($email === '' || strpos($email, '@') === false) {
+        return '';
+    }
+
+    [$local, $domain] = explode('@', $email, 2);
+    $visibleChars = min(2, strlen($local));
+    $prefix = substr($local, 0, $visibleChars);
+    return $prefix . '***@' . $domain;
+}
+
+
+function lockAdminSession(): void {
+    startAdminSession();
+    unset($_SESSION['admin_pin_verified'], $_SESSION['admin_unlocked_at']);
+    if (!headers_sent()) {
+        @session_regenerate_id(true);
+        setcookie(ADMIN_AUTH_COOKIE_NAME, '', [
+            'expires'  => time() - 3600,
+            'path'     => '/',
+            'secure'   => isHttpsRequest(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+    }
+    unset($_COOKIE[ADMIN_AUTH_COOKIE_NAME]);
+}
+
+function checkPinRateLimit(): int {
+    startAdminSession();
+    $lockUntil = isset($_SESSION['pin_lockout_until']) ? (int)$_SESSION['pin_lockout_until'] : 0;
+    if ($lockUntil > time()) {
+        return $lockUntil - time();
+    }
+    if ($lockUntil > 0 && $lockUntil <= time()) {
+        unset($_SESSION['pin_lockout_until'], $_SESSION['pin_failed_attempts']);
+    }
+    return 0;
+}
+
+function recordFailedPinAttempt(): int {
+    startAdminSession();
+    $attempts = isset($_SESSION['pin_failed_attempts']) ? ((int)$_SESSION['pin_failed_attempts'] + 1) : 1;
+    $_SESSION['pin_failed_attempts'] = $attempts;
+
+    if ($attempts >= 5) {
+        $_SESSION['pin_lockout_until'] = time() + 60;
+        return 60;
+    }
+    return 0;
+}
+
+function clearFailedPinAttempts(): void {
+    startAdminSession();
+    unset($_SESSION['pin_failed_attempts'], $_SESSION['pin_lockout_until']);
+}
+
+function verifyAdminPin(PDO $conn, string $pin): bool {
+    $pin = trim($pin);
+    if (!isValidPinFormat($pin)) {
+        return false;
+    }
+    $auth = ensureAdminAuthRow($conn);
+    return password_verify($pin, (string)($auth['pin_hash'] ?? ''));
+}
+
+function updateAdminPin(PDO $conn, string $newPin): bool {
+    $newPin = trim($newPin);
+    if (!isValidPinFormat($newPin)) {
+        return false;
+    }
+    ensureAdminAuthRow($conn);
+    $newHash = password_hash($newPin, PASSWORD_DEFAULT);
+    $stmt = $conn->prepare('UPDATE admin_auth SET pin_hash = :pin_hash, is_default_pin = 0 WHERE id = 1');
+    return $stmt->execute([':pin_hash' => $newHash]);
+}
+
+function getPublicProfileEmails(PDO $conn): array {
+    try {
+        $stmt = $conn->query('SELECT email, gmail_url FROM profile WHERE id = 1 LIMIT 1');
+        $profileRow = $stmt ? $stmt->fetch() : null;
+    } catch (PDOException $e) {
+        $profileRow = null;
+    }
+
+    $emails = [];
+    $primary = strtolower(trim((string)($profileRow['email'] ?? '')));
+    if ($primary !== '') {
+        $emails[] = $primary;
+    }
+
+    $gmail = strtolower(trim((string)preg_replace('/^mailto:/i', '', (string)($profileRow['gmail_url'] ?? ''))));
+    if ($gmail !== '' && strpos($gmail, '@') !== false && !in_array($gmail, $emails, true)) {
+        $emails[] = $gmail;
+    }
+
+    return $emails;
+}
+
+function isSameAsProfileEmail(PDO $conn, string $candidateEmail): bool {
+    $clean = strtolower(trim($candidateEmail));
+    if ($clean === '') {
+        return false;
+    }
+    foreach (getPublicProfileEmails($conn) as $pubEmail) {
+        if (hash_equals($pubEmail, $clean)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function updateAdminRecoveryEmail(PDO $conn, string $recoveryEmail): array {
+    $cleanEmail = trim($recoveryEmail);
+    if ($cleanEmail === '' || !filter_var($cleanEmail, FILTER_VALIDATE_EMAIL)) {
+        return ['ok' => false, 'error' => 'Please enter a valid recovery email address.'];
+    }
+
+    if (isSameAsProfileEmail($conn, $cleanEmail)) {
+        return ['ok' => false, 'error' => 'Recovery email must be different from your public profile email.'];
+    }
+
+    ensureAdminAuthRow($conn);
+    $stmt = $conn->prepare('UPDATE admin_auth SET recovery_email = :email WHERE id = 1');
+    $ok = $stmt->execute([':email' => $cleanEmail]);
+
+    if (!$ok) {
+        return ['ok' => false, 'error' => 'Failed to save recovery email.'];
+    }
+
+    return ['ok' => true, 'error' => null];
+}
+
+function verifyPinRecovery(PDO $conn, string $emailInput): array {
+    $cleanEmail = strtolower(trim($emailInput));
+
+    if ($cleanEmail === '' || !filter_var($cleanEmail, FILTER_VALIDATE_EMAIL)) {
+        return ['ok' => false, 'is_auth_failure' => false, 'error' => 'Please enter a valid recovery email address.'];
+    }
+
+    if (isSameAsProfileEmail($conn, $cleanEmail)) {
+        return [
+            'ok'              => false,
+            'is_auth_failure' => false,
+            'error'           => 'Recovery email must be different from your public profile email.'
+        ];
+    }
+
+    $auth = ensureAdminAuthRow($conn);
+    $storedRecoveryEmail = strtolower(trim((string)($auth['recovery_email'] ?? '')));
+
+    // Note: if an older seed set recovery_email equal to the public profile email, treat it as unconfigured
+    if ($storedRecoveryEmail !== '' && isSameAsProfileEmail($conn, $storedRecoveryEmail)) {
+        $storedRecoveryEmail = '';
+    }
+
+    if ($storedRecoveryEmail !== '') {
+        if (!hash_equals($storedRecoveryEmail, $cleanEmail)) {
+            return [
+                'ok'              => false,
+                'is_auth_failure' => true,
+                'error'           => 'Incorrect recovery email address.'
+            ];
+        }
+        return ['ok' => true, 'is_auth_failure' => false, 'error' => null];
+    }
+
+    if ((int)($auth['is_default_pin'] ?? 0) === 1) {
+        $saved = updateAdminRecoveryEmail($conn, $cleanEmail);
+        if (!$saved['ok']) {
+            return ['ok' => false, 'is_auth_failure' => false, 'error' => $saved['error']];
+        }
+        return ['ok' => true, 'is_auth_failure' => false, 'error' => null];
+    }
+
+    return [
+        'ok'              => false,
+        'is_auth_failure' => false,
+        'error'           => 'No recovery email is configured yet.'
+    ];
+}
+
+/**
+ * Accepts either a PDO connection (fetches recovery_email from admin_auth)
+ * or an email string / null directly, returning a masked hint like "re***@domain.com"
+ * (or "" when no distinct recovery email is configured).
+ *
+ * @param PDO|string|null $connOrEmail
+ */
+function getMaskedAdminEmailHint($connOrEmail): string {
+    $email = '';
+    if ($connOrEmail instanceof PDO) {
+        $auth = ensureAdminAuthRow($connOrEmail);
+        $candidate = trim((string)($auth['recovery_email'] ?? ''));
+        if ($candidate !== '' && !isSameAsProfileEmail($connOrEmail, $candidate)) {
+            $email = $candidate;
+        }
+    } elseif (is_string($connOrEmail)) {
+        $email = trim($connOrEmail);
+    }
+
+    if ($email === '' || strpos($email, '@') === false) {
+        return '';
+    }
+
+    [$local, $domain] = explode('@', $email, 2);
+    $visibleChars = min(2, strlen($local));
+    $prefix = substr($local, 0, $visibleChars);
+    return $prefix . '***@' . $domain;
 }

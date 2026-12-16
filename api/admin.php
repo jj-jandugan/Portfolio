@@ -3,7 +3,10 @@ require_once __DIR__ . '/../db.php';
 
 startAdminSession();
 $authMeta = ensureAdminAuthRow($conn);
-$currentRecoveryEmail = trim((string)($authMeta['recovery_email'] ?? ''));
+$rawRecoveryEmail = trim((string)($authMeta['recovery_email'] ?? ''));
+$currentRecoveryEmail = ($rawRecoveryEmail !== '' && !isSameAsProfileEmail($conn, $rawRecoveryEmail))
+    ? $rawRecoveryEmail
+    : '';
 $emailHint = getMaskedAdminEmailHint($conn);
 $isDefaultPin = ((int)($authMeta['is_default_pin'] ?? 0) === 1);
 
@@ -22,7 +25,7 @@ $pinGateError = '';
 $activePinPanel = (isset($_GET['panel']) && $_GET['panel'] === 'reset') ? 'reset' : 'unlock';
 $prefillResetEmail = '';
 
-if (!isAdminUnlocked() && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['pin_gate_action'])) {
+if (!isAdminUnlocked($conn) && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['pin_gate_action'])) {
     $gateAction = (string)$_POST['pin_gate_action'];
     $waitSeconds = checkPinRateLimit();
 
@@ -35,7 +38,7 @@ if (!isAdminUnlocked() && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST[
             if (!isValidPinFormat($submittedPin)) {
                 $pinGateError = 'Please enter a valid 4 to 8 digit numeric PIN.';
             } elseif (verifyAdminPin($conn, $submittedPin)) {
-                markAdminUnlocked();
+                markAdminUnlocked($conn);
                 header('Location: admin.php');
                 exit();
             } else {
@@ -69,21 +72,21 @@ if (!isAdminUnlocked() && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST[
                     $pinGateError = (string)$verify['error'];
                 }
             } else {
-                if ($useDefault) {
-                    $defaultHash = password_hash(ADMIN_DEFAULT_PIN, PASSWORD_DEFAULT);
-                    $stmt = $conn->prepare("UPDATE admin_auth SET pin_hash = ?, is_default_pin = 1 WHERE id = 1");
-                    $saved = false;
-                    if ($stmt) {
-                        $stmt->bind_param("s", $defaultHash);
-                        $saved = $stmt->execute();
-                        $stmt->close();
+                try {
+                    if ($useDefault) {
+                        $defaultHash = password_hash(ADMIN_DEFAULT_PIN, PASSWORD_DEFAULT);
+                        $stmt = $conn->prepare('UPDATE admin_auth SET pin_hash = ?, is_default_pin = 1 WHERE id = 1');
+                        $saved = $stmt->execute([$defaultHash]);
+                    } else {
+                        $saved = updateAdminPin($conn, $newPin);
                     }
-                } else {
-                    $saved = updateAdminPin($conn, $newPin);
+                } catch (PDOException $e) {
+                    error_log('Admin PIN reset error: ' . $e->getMessage());
+                    $saved = false;
                 }
 
                 if ($saved) {
-                    markAdminUnlocked();
+                    markAdminUnlocked($conn);
                     header('Location: admin.php');
                     exit();
                 }
@@ -94,9 +97,9 @@ if (!isAdminUnlocked() && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST[
 }
 
 // 0c. Render PIN Gate Screen When Session Is Locked
-if (!isAdminUnlocked()):
-    $pinGateJsPath = __DIR__ . '/javascript/pin-gate.js';
-    $pinGateJsVer = is_file($pinGateJsPath) ? filemtime($pinGateJsPath) : time();
+if (!isAdminUnlocked($conn)):
+    $pinGateJsPath = __DIR__ . '/../javascript/pin-gate.js';
+    $pinGateJsVer = is_file($pinGateJsPath) ? filemtime($pinGateJsPath) : '1';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -283,7 +286,7 @@ endif;
 
 // 1. Server-Side Fallback Handler for Direct Multipart Project Form Submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['project_form_action'])) {
-    $upload = handleProjectImageUpload('project_image');
+    $upload = handleProjectImageUpload('project_image', $conn);
     if ($upload['error'] !== null) {
         header('Location: admin.php#sec-projects');
         exit();
@@ -312,19 +315,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['project_form_action']
             }
 
             $stmt = $conn->prepare(
-                "UPDATE projects SET title = ?, description = ?, image_url = ?, tags = ?, github_url = ?, demo_url = ? WHERE id = ?"
+                'UPDATE projects SET title = ?, description = ?, image_url = ?, tags = ?, github_url = ?, demo_url = ? WHERE id = ?'
             );
-            $stmt->bind_param("ssssssi", $title, $description, $finalImage, $tags, $github_url, $demo_url, $editId);
-            $stmt->execute();
-            $stmt->close();
+            $stmt->execute([$title, $description, $finalImage, $tags, $github_url, $demo_url, $editId]);
         } else {
             $finalImage = ($upload['uploaded'] && $upload['path']) ? $upload['path'] : $manualImg;
             $stmt = $conn->prepare(
-                "INSERT INTO projects (title, description, image_url, tags, github_url, demo_url) VALUES (?, ?, ?, ?, ?, ?)"
+                'INSERT INTO projects (title, description, image_url, tags, github_url, demo_url) VALUES (?, ?, ?, ?, ?, ?)'
             );
-            $stmt->bind_param("ssssss", $title, $description, $finalImage, $tags, $github_url, $demo_url);
-            $stmt->execute();
-            $stmt->close();
+            $stmt->execute([$title, $description, $finalImage, $tags, $github_url, $demo_url]);
         }
     }
     header('Location: admin.php#sec-projects');
@@ -332,17 +331,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['project_form_action']
 }
 
 // 2. Fetch Initial Dashboard Data (Projects read via SQL VIEW v_portfolio_projects)
-$profileRes = $conn->query("SELECT * FROM profile WHERE id = 1");
-$profile = $profileRes ? $profileRes->fetch_assoc() : [];
+ensureProjectsViewExists($conn);
 
-$msgRes = $conn->query("SELECT COUNT(*) as cnt FROM messages");
-$msgCount = $msgRes ? (int)$msgRes->fetch_assoc()['cnt'] : 0;
+$profile = [];
+try {
+    $profileRes = $conn->query('SELECT * FROM profile WHERE id = 1 LIMIT 1');
+    $profile = ($profileRes ? $profileRes->fetch() : null) ?: [];
+} catch (PDOException $e) {
+    error_log('Profile fetch error: ' . $e->getMessage());
+}
 
-$projRes = $conn->query("SELECT COUNT(*) as cnt FROM v_portfolio_projects");
-$projCount = $projRes ? (int)$projRes->fetch_assoc()['cnt'] : 0;
+$msgCount = 0;
+try {
+    $msgRes = $conn->query('SELECT COUNT(*) AS cnt FROM messages');
+    $msgRow = $msgRes ? $msgRes->fetch() : null;
+    $msgCount = (int)($msgRow['cnt'] ?? 0);
+} catch (PDOException $e) {
+    error_log('Messages count error: ' . $e->getMessage());
+}
 
-$skillRes = $conn->query("SELECT COUNT(*) as cnt FROM skills");
-$skillCount = $skillRes ? (int)$skillRes->fetch_assoc()['cnt'] : 0;
+$projCount = 0;
+try {
+    $projRes = $conn->query('SELECT COUNT(*) AS cnt FROM v_portfolio_projects');
+    $projRow = $projRes ? $projRes->fetch() : null;
+    $projCount = (int)($projRow['cnt'] ?? 0);
+} catch (PDOException $e) {
+    error_log('Projects count error: ' . $e->getMessage());
+}
+
+$skillCount = 0;
+try {
+    $skillRes = $conn->query('SELECT COUNT(*) AS cnt FROM skills');
+    $skillRow = $skillRes ? $skillRes->fetch() : null;
+    $skillCount = (int)($skillRow['cnt'] ?? 0);
+} catch (PDOException $e) {
+    error_log('Skills count error: ' . $e->getMessage());
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -695,24 +719,30 @@ $skillCount = $skillRes ? (int)$skillRes->fetch_assoc()['cnt'] : 0;
                         </div>
 
                         <?php
-                        $messages = $conn->query("SELECT * FROM messages ORDER BY id DESC LIMIT 20");
-                        if ($messages && $messages->num_rows > 0):
+                        $messageRows = [];
+                        try {
+                            $messagesStmt = $conn->query('SELECT * FROM messages ORDER BY id DESC LIMIT 20');
+                            $messageRows = $messagesStmt ? $messagesStmt->fetchAll() : [];
+                        } catch (PDOException $e) {
+                            error_log('Messages list error: ' . $e->getMessage());
+                        }
+                        if (!empty($messageRows)):
                         ?>
                         <div class="messages-cms-list">
-                            <?php while ($m = $messages->fetch_assoc()): ?>
+                            <?php foreach ($messageRows as $m): ?>
                             <div class="message-cms-card">
                                 <div class="message-cms-meta">
                                     <div>
-                                        <strong class="message-sender-name"><?= htmlspecialchars($m['name']) ?></strong>
-                                        <span class="message-sender-email">&lt;<?= htmlspecialchars($m['email']) ?>&gt;</span>
+                                        <strong class="message-sender-name"><?= htmlspecialchars((string)($m['name'] ?? '')) ?></strong>
+                                        <span class="message-sender-email">&lt;<?= htmlspecialchars((string)($m['email'] ?? '')) ?>&gt;</span>
                                     </div>
-                                    <span class="message-timestamp"><?= htmlspecialchars($m['created_at']) ?></span>
+                                    <span class="message-timestamp"><?= htmlspecialchars((string)($m['created_at'] ?? '')) ?></span>
                                 </div>
                                 <p class="message-body-text">
-                                    <?= nl2br(htmlspecialchars($m['message'])) ?>
+                                    <?= nl2br(htmlspecialchars((string)($m['message'] ?? ''))) ?>
                                 </p>
                             </div>
-                            <?php endwhile; ?>
+                            <?php endforeach; ?>
                         </div>
                         <?php else: ?>
                         <div class="cms-empty-messages">
@@ -883,7 +913,7 @@ $skillCount = $skillRes ? (int)$skillRes->fetch_assoc()['cnt'] : 0;
     <div id="toast-container" class="toast-container"></div>
 
     <!-- External Scripts Only -->
-    <script src="/javascript/skill-icons.js?v=<?= filemtime(__DIR__ . '/javascript/skill-icons.js') ?>"></script>
-    <script src="/javascript/admin.js?v=<?= filemtime(__DIR__ . '/javascript/admin.js') ?>"></script>
+    <script src="/javascript/skill-icons.js?v=<?= @filemtime(__DIR__ . '/../javascript/skill-icons.js') ?: '1' ?>"></script>
+    <script src="/javascript/admin.js?v=<?= @filemtime(__DIR__ . '/../javascript/admin.js') ?: '1' ?>"></script>
 </body>
 </html>

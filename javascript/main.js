@@ -32,13 +32,14 @@ document.addEventListener('DOMContentLoaded', () => {
  * Fetch portfolio profile/skills and projects (via api/projects.php SQL VIEW endpoint)
  */
 async function fetchPortfolioData() {
+    const apiBase = /\/api(\/|$)/.test(window.location.pathname) ? '.' : 'api';
     try {
         const [portfolioRes, projectsRes] = await Promise.all([
-            fetch('api/portfolio.php', {
+            fetch(`${apiBase}/portfolio.php`, {
                 method: 'GET',
                 headers: { 'Accept': 'application/json' }
             }),
-            fetch('api/projects.php', {
+            fetch(`${apiBase}/projects.php`, {
                 method: 'GET',
                 headers: { 'Accept': 'application/json' }
             })
@@ -375,7 +376,8 @@ function initContactForm() {
         showStatus(statusBox, 'Establishing link and transmitting packet...', '');
 
         try {
-            const response = await fetch('api/contact.php', {
+            const apiBase = /\/api(\/|$)/.test(window.location.pathname) ? '.' : 'api';
+            const response = await fetch(`${apiBase}/contact.php`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

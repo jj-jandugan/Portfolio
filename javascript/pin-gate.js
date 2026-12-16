@@ -4,6 +4,7 @@
  */
 
 document.addEventListener('DOMContentLoaded', () => {
+    const API_BASE = /\/api(\/|$)/.test(window.location.pathname) ? '.' : 'api';
     const unlockPanel = document.getElementById('pin-unlock-panel');
     const resetPanel = document.getElementById('pin-reset-panel');
     const showResetBtn = document.getElementById('btn-show-reset-panel');
@@ -97,7 +98,7 @@ document.addEventListener('DOMContentLoaded', () => {
             setGateAlert(unlockFeedback, '');
 
             try {
-                const res = await fetch('api/pin.php', {
+                const res = await fetch(`${API_BASE}/pin.php`, {
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: {
@@ -151,7 +152,7 @@ document.addEventListener('DOMContentLoaded', () => {
         setGateAlert(resetFeedback, '');
 
         try {
-            const res = await fetch('api/pin.php', {
+            const res = await fetch(`${API_BASE}/pin.php`, {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: {
