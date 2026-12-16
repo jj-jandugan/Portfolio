@@ -1,0 +1,14 @@
+{
+  "functions": {
+    "api/*.php": {
+      "runtime": "vercel-php@0.9.0"
+    }
+  },
+  "routes": [
+    { "src": "/admin", "dest": "/api/admin.php" },
+    { "src": "/admin.php", "dest": "/api/admin.php" },
+    { "src": "/api/(.*)", "dest": "/api/$1" },
+    { "src": "/(css|img|javascript)/(.*)", "dest": "/$1/$2" },
+    { "src": "/(.*)", "dest": "/api/index.php" }
+  ]
+}
