@@ -5,6 +5,11 @@
 
 require_once __DIR__ . '/api_helper.php';
 
+if (!headers_sent()) {
+    header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+}
+
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 
 if ($method === 'GET') {
@@ -17,7 +22,7 @@ if ($method === 'GET') {
         'email_hint'         => getMaskedAdminEmailHint($conn),
         'recovery_question'  => (string)($auth['recovery_question'] ?? 'What is your Admin Recovery Key?'),
         'has_recovery_email' => $hasDistinctRecovery,
-        'is_default_pin'     => ((int)($auth['is_default_pin'] ?? 0) === 1)
+        'is_default_pin'     => isDefaultPinValue($auth['is_default_pin'] ?? 0)
     ]);
 }
 

@@ -307,15 +307,43 @@ if (!function_exists('formatProjectRow')) {
  * ============================================================================
  */
 
+if (!function_exists('isVercelEnvironment')) {
+    function isVercelEnvironment(): bool {
+        return (bool)(getenv('VERCEL') || ($_ENV['VERCEL'] ?? false) || is_dir('/var/task'));
+    }
+}
+
 if (!function_exists('isHttpsRequest')) {
     function isHttpsRequest(): bool {
-        return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+        if (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off') {
+            return true;
+        }
+        $proto = strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''));
+        return strpos($proto, 'https') === 0 || isVercelEnvironment();
+    }
+}
+
+if (!function_exists('isDefaultPinValue')) {
+    function isDefaultPinValue($val): bool {
+        if (is_bool($val)) {
+            return $val;
+        }
+        $str = strtolower(trim((string)$val));
+        return ($str === '1' || $str === 't' || $str === 'true');
     }
 }
 
 if (!function_exists('startAdminSession')) {
     function startAdminSession(): void {
+        // On Vercel Serverless, file sessions in /tmp do not persist across Lambda instances
+        // and PHP's PHPSESSID Set-Cookie header can overwrite custom Set-Cookie headers in vercel-php.
+        if (isVercelEnvironment()) {
+            if (!isset($_SESSION) || !is_array($_SESSION)) {
+                $_SESSION = [];
+            }
+            return;
+        }
+
         if (session_status() === PHP_SESSION_NONE) {
             if (!headers_sent()) {
                 session_set_cookie_params([
@@ -395,6 +423,33 @@ if (!function_exists('ensureAdminAuthRow')) {
 
             $stmt = $conn->query('SELECT * FROM admin_auth WHERE id = 1 LIMIT 1');
             $row  = $stmt ? $stmt->fetch() : false;
+        } elseif (is_array($row)) {
+            // Self-heal if row id=1 has is_default_pin=1/true in Supabase but pin_hash was seeded as plain text, empty, or placeholder
+            $storedHash = trim((string)($row['pin_hash'] ?? ''));
+            if (isDefaultPinValue($row['is_default_pin'] ?? 0) && !password_verify(ADMIN_DEFAULT_PIN, $storedHash)) {
+                $healedHash = password_hash(ADMIN_DEFAULT_PIN, PASSWORD_DEFAULT);
+                try {
+                    $healStmt = $conn->prepare('UPDATE admin_auth SET pin_hash = :pin_hash WHERE id = 1');
+                    $healStmt->execute([':pin_hash' => $healedHash]);
+                    $row['pin_hash'] = $healedHash;
+                } catch (PDOException $e) {
+                    error_log('PIN hash self-heal error: ' . $e->getMessage());
+                }
+            }
+
+            // Self-heal recovery_answer_hash if empty or plain text instead of bcrypt
+            $storedAnsHash = trim((string)($row['recovery_answer_hash'] ?? ''));
+            if ($storedAnsHash === '' || (strpos($storedAnsHash, '$2') !== 0 && strpos($storedAnsHash, '$argon') !== 0)) {
+                $rawSecret = $storedAnsHash !== '' ? strtolower($storedAnsHash) : strtolower(ADMIN_MASTER_RECOVERY_KEY);
+                $healedAnsHash = password_hash($rawSecret, PASSWORD_DEFAULT);
+                try {
+                    $healAnsStmt = $conn->prepare('UPDATE admin_auth SET recovery_answer_hash = :ans WHERE id = 1');
+                    $healAnsStmt->execute([':ans' => $healedAnsHash]);
+                    $row['recovery_answer_hash'] = $healedAnsHash;
+                } catch (PDOException $e) {
+                    error_log('Recovery answer hash self-heal error: ' . $e->getMessage());
+                }
+            }
         }
 
         return is_array($row) ? $row : [
@@ -411,8 +466,8 @@ if (!function_exists('ensureAdminAuthRow')) {
 if (!function_exists('getAdminCookieSigningKey')) {
     function getAdminCookieSigningKey(PDO $conn): string {
         $auth = ensureAdminAuthRow($conn);
-        $pinHash = (string)($auth['pin_hash'] ?? '');
-        $envSalt = (string)(getenv('POSTGRES_URL') ?: ($_ENV['POSTGRES_URL'] ?? 'sentinel-local-key'));
+        $pinHash = trim((string)($auth['pin_hash'] ?? ''));
+        $envSalt = (string)($GLOBALS['postgresUrl'] ?? (getenv('POSTGRES_URL') ?: 'sentinel-local-key'));
         return hash('sha256', $pinHash . '|sentinel-cms|' . $envSalt);
     }
 }
@@ -457,7 +512,7 @@ if (!function_exists('isAdminUnlocked')) {
 if (!function_exists('markAdminUnlocked')) {
     function markAdminUnlocked(?PDO $dbConn = null): void {
         startAdminSession();
-        if (!headers_sent()) {
+        if (!isVercelEnvironment() && session_status() === PHP_SESSION_ACTIVE && !headers_sent()) {
             @session_regenerate_id(true);
         }
         $_SESSION['admin_pin_verified'] = true;
@@ -485,7 +540,9 @@ if (!function_exists('lockAdminSession')) {
         startAdminSession();
         unset($_SESSION['admin_pin_verified'], $_SESSION['admin_unlocked_at']);
         if (!headers_sent()) {
-            @session_regenerate_id(true);
+            if (!isVercelEnvironment() && session_status() === PHP_SESSION_ACTIVE) {
+                @session_regenerate_id(true);
+            }
             setcookie(ADMIN_AUTH_COOKIE_NAME, '', [
                 'expires'  => time() - 3600,
                 'path'     => '/',
@@ -540,7 +597,28 @@ if (!function_exists('verifyAdminPin')) {
             return false;
         }
         $auth = ensureAdminAuthRow($conn);
-        return password_verify($pin, (string)($auth['pin_hash'] ?? ''));
+        $storedHash = trim((string)($auth['pin_hash'] ?? ''));
+        if ($storedHash === '') {
+            return false;
+        }
+
+        if (password_verify($pin, $storedHash)) {
+            return true;
+        }
+
+        // If pin_hash was manually edited as plain text in Supabase Table Editor, verify & upgrade to bcrypt
+        if (strpos($storedHash, '$2') !== 0 && strpos($storedHash, '$argon') !== 0 && hash_equals($storedHash, $pin)) {
+            $upgraded = password_hash($pin, PASSWORD_DEFAULT);
+            try {
+                $stmt = $conn->prepare('UPDATE admin_auth SET pin_hash = :pin_hash WHERE id = 1');
+                $stmt->execute([':pin_hash' => $upgraded]);
+            } catch (PDOException $e) {
+                error_log('PIN hash upgrade error: ' . $e->getMessage());
+            }
+            return true;
+        }
+
+        return false;
     }
 }
 
@@ -550,9 +628,16 @@ if (!function_exists('updateAdminPin')) {
         if (!isValidNewPinFormat($newPin)) {
             return false;
         }
-        ensureAdminAuthRow($conn);
+        $auth = ensureAdminAuthRow($conn);
         $newHash = password_hash($newPin, PASSWORD_DEFAULT);
-        $stmt = $conn->prepare('UPDATE admin_auth SET pin_hash = :pin_hash, is_default_pin = 0 WHERE id = 1');
+
+        // Support both BOOLEAN and SMALLINT/TINYINT column types for is_default_pin in Postgres/MySQL
+        $isBoolCol = is_bool($auth['is_default_pin'] ?? null);
+        $sql = $isBoolCol
+            ? 'UPDATE admin_auth SET pin_hash = :pin_hash, is_default_pin = FALSE WHERE id = 1'
+            : 'UPDATE admin_auth SET pin_hash = :pin_hash, is_default_pin = 0 WHERE id = 1';
+
+        $stmt = $conn->prepare($sql);
         return $stmt->execute([':pin_hash' => $newHash]);
     }
 }
@@ -727,7 +812,7 @@ if (!function_exists('verifyPinRecovery')) {
             ];
         }
 
-        if ((int)($auth['is_default_pin'] ?? 0) === 1) {
+        if (isDefaultPinValue($auth['is_default_pin'] ?? 0)) {
             $saved = updateAdminRecoveryEmail($conn, $cleanEmail);
             if (!$saved['ok']) {
                 return ['ok' => false, 'is_auth_failure' => false, 'error' => $saved['error']];

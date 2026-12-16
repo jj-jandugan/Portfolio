@@ -113,7 +113,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const json = await res.json();
                 if (res.ok && json.success) {
                     setGateAlert(unlockFeedback, 'Access granted! Loading Sentinel CMS...', 'success');
-                    window.location.href = 'admin.php';
+                    window.location.replace(`admin.php?t=${Date.now()}`);
                     return;
                 }
 
@@ -192,7 +192,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const json = await res.json();
                 if (res.ok && json.success) {
                     setGateAlert(resetFeedback, json.message || 'PIN reset successful! Opening Admin CMS...', 'success');
-                    window.location.href = 'admin.php';
+                    window.location.replace(`admin.php?t=${Date.now()}`);
                     return;
                 }
 

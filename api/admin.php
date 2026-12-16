@@ -1,4 +1,8 @@
 <?php
+if (!headers_sent()) {
+    header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+}
 require_once __DIR__ . '/../db.php';
 
 startAdminSession();
@@ -12,7 +16,7 @@ if ($recoveryQuestion === '') {
     $recoveryQuestion = 'What is your Admin Recovery Key?';
 }
 $emailHint = getMaskedAdminEmailHint($conn);
-$isDefaultPin = ((int)($authMeta['is_default_pin'] ?? 0) === 1);
+$isDefaultPin = isDefaultPinValue($authMeta['is_default_pin'] ?? 0);
 
 // 0. Handle Lock / Logout Action
 if (

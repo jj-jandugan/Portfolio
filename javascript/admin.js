@@ -8,6 +8,12 @@ let previewObjectUrl = null;
 const CMS_API_BASE = /\/api(\/|$)/.test(window.location.pathname) ? '.' : 'api';
 
 document.addEventListener('DOMContentLoaded', () => {
+    // Clean cache-busting ?t= param after PIN unlock redirect
+    if (window.history && window.history.replaceState && window.location.search.includes('t=')) {
+        const cleanUrl = window.location.pathname + window.location.hash;
+        window.history.replaceState(null, '', cleanUrl);
+    }
+
     // 1. Initialize Collapsible Sidebar (> Toggle)
     initSidebarToggle();
 
