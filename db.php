@@ -89,3 +89,17 @@ if (!function_exists('ensureAdminAuthRow')) {
         return $row ?: [];
     }
 }
+
+if (!function_exists('getMaskedAdminEmailHint')) {
+    function getMaskedAdminEmailHint(?string $email): string
+    {
+        $email = trim((string) $email);
+        if ($email === '' || strpos($email, '@') === false) {
+            return 'No recovery email configured';
+        }
+
+        [$local, $domain] = explode('@', $email, 2);
+        $visible = substr($local, 0, min(2, strlen($local)));
+        return $visible . str_repeat('*', max(3, strlen($local) - strlen($visible))) . '@' . $domain;
+    }
+}
