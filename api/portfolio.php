@@ -44,9 +44,36 @@ try {
         ];
     }
 
-    // 3. Fetch Projects from SQL VIEW v_portfolio_projects
-    $projectsStmt = $conn->query('SELECT * FROM v_portfolio_projects ORDER BY id DESC');
-    $projectRows = $projectsStmt ? $projectsStmt->fetchAll() : [];
+    // 3. Fetch Projects from SQL VIEW v_portfolio_projects (lightweight image ref avoids multi-MB JSON payloads)
+    $projectRows = [];
+    try {
+        $projectsStmt = $conn->query(
+            "SELECT id, title, description,
+                    CASE
+                        WHEN image_url LIKE 'data:image/%' THEN CONCAT('data:image/stream;', id, ';', CHAR_LENGTH(image_url))
+                        ELSE image_url
+                    END AS image_url,
+                    tags, github_url, demo_url, tag_count, has_live_demo
+             FROM v_portfolio_projects
+             ORDER BY id DESC"
+        );
+        $projectRows = $projectsStmt ? $projectsStmt->fetchAll() : [];
+    } catch (PDOException $viewErr) {
+        ensureProjectsViewExists($conn, true);
+        $projectsStmt = $conn->query(
+            "SELECT id, title, COALESCE(description, '') AS description,
+                    CASE
+                        WHEN image_url LIKE 'data:image/%' THEN CONCAT('data:image/stream;', id, ';', CHAR_LENGTH(image_url))
+                        ELSE COALESCE(image_url, '')
+                    END AS image_url,
+                    COALESCE(tags, '') AS tags,
+                    COALESCE(github_url, '') AS github_url,
+                    COALESCE(demo_url, '') AS demo_url
+             FROM projects
+             ORDER BY id DESC"
+        );
+        $projectRows = $projectsStmt ? $projectsStmt->fetchAll() : [];
+    }
     $projects = [];
 
     foreach ($projectRows as $row) {

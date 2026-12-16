@@ -18,15 +18,51 @@ ensureProjectsViewExists($conn);
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 
+define(
+    'PROJECT_LIGHTWEIGHT_COLS',
+    "id, title, description,
+     CASE
+         WHEN image_url LIKE 'data:image/%' THEN CONCAT('data:image/stream;', id, ';', CHAR_LENGTH(image_url))
+         ELSE image_url
+     END AS image_url,
+     tags, github_url, demo_url, tag_count, has_live_demo"
+);
+
+define(
+    'PROJECT_FALLBACK_TABLE_COLS',
+    "id, title, COALESCE(description, '') AS description,
+     CASE
+         WHEN image_url LIKE 'data:image/%' THEN CONCAT('data:image/stream;', id, ';', CHAR_LENGTH(image_url))
+         ELSE COALESCE(image_url, '')
+     END AS image_url,
+     COALESCE(tags, '') AS tags,
+     COALESCE(github_url, '') AS github_url,
+     COALESCE(demo_url, '') AS demo_url"
+);
+
 /**
- * Fetch a single project from the SQL VIEW v_portfolio_projects
+ * Fetch a single project from the SQL VIEW v_portfolio_projects (with base-table fallback)
  */
 function fetchProjectFromView(PDO $conn, int $id): ?array {
-    $stmt = $conn->prepare('SELECT * FROM v_portfolio_projects WHERE id = ?');
-    $stmt->execute([$id]);
-    $row = $stmt->fetch();
+    try {
+        $stmt = $conn->prepare('SELECT ' . PROJECT_LIGHTWEIGHT_COLS . ' FROM v_portfolio_projects WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+    } catch (PDOException $e) {
+        ensureProjectsViewExists($conn, true);
+        $stmt = $conn->prepare('SELECT ' . PROJECT_FALLBACK_TABLE_COLS . ' FROM projects WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+    }
 
     return $row ? formatProjectRow($row) : null;
+}
+
+/**
+ * Check if a candidate image_url string is just a reference to our own streaming endpoint
+ */
+function isSelfStreamImageRef(string $val): bool {
+    return strpos($val, 'project_image.php') !== false;
 }
 
 /**
@@ -59,14 +95,17 @@ function performProjectUpdate(PDO $conn, int $id, array $data, array $upload): v
         ? trim((string)$data['demo_url'])
         : (string)($existing['demo_url'] ?? '');
 
+    $manualImgInput = array_key_exists('image_url', $data) ? trim((string)$data['image_url']) : '';
+    $existingImgInput = !empty($data['existing_image_url']) ? trim((string)$data['existing_image_url']) : '';
+
     if (!empty($upload['uploaded']) && !empty($upload['path'])) {
         $image_url = $upload['path'];
     } elseif (!empty($data['remove_image']) && (string)$data['remove_image'] === '1') {
         $image_url = '';
-    } elseif (array_key_exists('image_url', $data) && trim((string)$data['image_url']) !== '') {
-        $image_url = trim((string)$data['image_url']);
-    } elseif (!empty($data['existing_image_url'])) {
-        $image_url = trim((string)$data['existing_image_url']);
+    } elseif ($manualImgInput !== '' && !isSelfStreamImageRef($manualImgInput)) {
+        $image_url = $manualImgInput;
+    } elseif ($existingImgInput !== '' && !isSelfStreamImageRef($existingImgInput)) {
+        $image_url = $existingImgInput;
     } else {
         $image_url = (string)($existing['image_url'] ?? '');
     }
@@ -130,24 +169,40 @@ switch ($method) {
                 $params[] = $hasDemo;
             }
 
-            $sql = 'SELECT * FROM v_portfolio_projects';
-            if (!empty($conditions)) {
-                $sql .= ' WHERE ' . implode(' AND ', $conditions);
-            }
-            $sql .= ' ORDER BY id DESC';
-
+            $whereSql = !empty($conditions) ? (' WHERE ' . implode(' AND ', $conditions)) : '';
+            $limitSql = '';
             if (isset($_GET['limit']) && (int)$_GET['limit'] > 0) {
                 $limit = min(100, (int)$_GET['limit']);
-                $sql .= ' LIMIT ' . $limit;
+                $limitSql = ' LIMIT ' . $limit;
             }
 
-            if (!empty($params)) {
-                $stmt = $conn->prepare($sql);
-                $stmt->execute($params);
-                $rows = $stmt->fetchAll();
-            } else {
-                $stmt = $conn->query($sql);
-                $rows = $stmt ? $stmt->fetchAll() : [];
+            $sql = 'SELECT ' . PROJECT_LIGHTWEIGHT_COLS . ' FROM v_portfolio_projects' . $whereSql . ' ORDER BY id DESC' . $limitSql;
+
+            try {
+                if (!empty($params)) {
+                    $stmt = $conn->prepare($sql);
+                    $stmt->execute($params);
+                    $rows = $stmt->fetchAll();
+                } else {
+                    $stmt = $conn->query($sql);
+                    $rows = $stmt ? $stmt->fetchAll() : [];
+                }
+            } catch (PDOException $viewErr) {
+                // Self-heal view and fall back to projects base table if view was missing
+                ensureProjectsViewExists($conn, true);
+                $fallbackConditions = array_map(static function ($cond) {
+                    return str_replace('has_live_demo = ?', "(CASE WHEN demo_url IS NOT NULL AND TRIM(demo_url) <> '' THEN 1 ELSE 0 END) = ?", $cond);
+                }, $conditions);
+                $fbWhere = !empty($fallbackConditions) ? (' WHERE ' . implode(' AND ', $fallbackConditions)) : '';
+                $fbSql = 'SELECT ' . PROJECT_FALLBACK_TABLE_COLS . ' FROM projects' . $fbWhere . ' ORDER BY id DESC' . $limitSql;
+                if (!empty($params)) {
+                    $stmt = $conn->prepare($fbSql);
+                    $stmt->execute($params);
+                    $rows = $stmt->fetchAll();
+                } else {
+                    $stmt = $conn->query($fbSql);
+                    $rows = $stmt ? $stmt->fetchAll() : [];
+                }
             }
 
             $projects = [];

@@ -112,18 +112,20 @@ if (!function_exists('pdoInsertAndGetId')) {
 }
 
 if (!function_exists('ensureProjectsViewExists')) {
-    function ensureProjectsViewExists(PDO $conn): void {
+    function ensureProjectsViewExists(PDO $conn, bool $force = false): void {
         static $checked = false;
-        if ($checked) {
+        if ($checked && !$force) {
             return;
         }
         $checked = true;
 
-        try {
-            $conn->query('SELECT id FROM v_portfolio_projects LIMIT 1');
-            return;
-        } catch (PDOException $e) {
-            // View might not exist yet; attempt to create it
+        if (!$force) {
+            try {
+                $conn->query('SELECT id FROM v_portfolio_projects LIMIT 1');
+                return;
+            } catch (PDOException $e) {
+                // View might not exist yet; attempt to create it
+            }
         }
 
         $viewSql = "CREATE OR REPLACE VIEW v_portfolio_projects AS
@@ -257,7 +259,7 @@ if (!function_exists('handleProjectImageUpload')) {
                 if ($colRow && strtolower((string)$colRow['data_type']) !== 'text') {
                     $connToUse->exec('DROP VIEW IF EXISTS v_portfolio_projects');
                     $connToUse->exec('ALTER TABLE projects ALTER COLUMN image_url TYPE TEXT');
-                    ensureProjectsViewExists($connToUse);
+                    ensureProjectsViewExists($connToUse, true);
                 }
             } catch (PDOException $e) {
                 error_log('Notice checking image_url column type: ' . $e->getMessage());
@@ -269,9 +271,59 @@ if (!function_exists('handleProjectImageUpload')) {
             return ['uploaded' => false, 'path' => null, 'error' => 'Failed to read uploaded image bytes.'];
         }
 
+        // Optimize large images via GD when available to keep database storage fast and compact
+        $finalMime = $detectedMime;
+        $finalBytes = $rawBytes;
+        if (
+            $detectedMime !== 'image/gif' &&
+            function_exists('imagecreatefromstring') &&
+            function_exists('imagesx') &&
+            function_exists('imagejpeg')
+        ) {
+            $srcImg = @imagecreatefromstring($rawBytes);
+            if ($srcImg !== false) {
+                $origW = imagesx($srcImg);
+                $origH = imagesy($srcImg);
+                $maxW = 1280;
+                $targetImg = $srcImg;
+
+                if ($origW > $maxW && $origH > 0) {
+                    $newW = $maxW;
+                    $newH = max(1, (int)round(($origH * $maxW) / $origW));
+                    $resized = imagecreatetruecolor($newW, $newH);
+                    if ($resized !== false) {
+                        imagealphablending($resized, false);
+                        imagesavealpha($resized, true);
+                        imagecopyresampled($resized, $srcImg, 0, 0, 0, 0, $newW, $newH, $origW, $origH);
+                        $targetImg = $resized;
+                    }
+                }
+
+                ob_start();
+                if (function_exists('imagewebp')) {
+                    $encodedOk = @imagewebp($targetImg, null, 82);
+                    $candidateMime = 'image/webp';
+                } else {
+                    $encodedOk = @imagejpeg($targetImg, null, 84);
+                    $candidateMime = 'image/jpeg';
+                }
+                $compressedBytes = ob_get_clean();
+
+                if ($targetImg !== $srcImg) {
+                    @imagedestroy($targetImg);
+                }
+                @imagedestroy($srcImg);
+
+                if ($encodedOk && is_string($compressedBytes) && $compressedBytes !== '' && strlen($compressedBytes) < strlen($rawBytes)) {
+                    $finalBytes = $compressedBytes;
+                    $finalMime = $candidateMime;
+                }
+            }
+        }
+
         return [
             'uploaded' => true,
-            'path'     => 'data:' . $detectedMime . ';base64,' . base64_encode($rawBytes),
+            'path'     => 'data:' . $finalMime . ';base64,' . base64_encode($finalBytes),
             'error'    => null
         ];
     }
@@ -279,16 +331,29 @@ if (!function_exists('handleProjectImageUpload')) {
 
 if (!function_exists('formatProjectRow')) {
     function formatProjectRow(array $row): array {
+        $id = (int)($row['id'] ?? 0);
         $rawTags = (string)($row['tags'] ?? '');
         $tagsList = array_values(array_filter(array_map('trim', explode(',', $rawTags)), static function ($t) {
             return $t !== '';
         }));
 
+        // Stream inline base64 images via project_image.php endpoint so JSON API payloads
+        // stay lightweight (~3 KB) and never exceed Vercel's 4.5 MB serverless response limit
+        $rawImageUrl = (string)($row['image_url'] ?? '');
+        if ($id > 0 && strncmp($rawImageUrl, 'data:image/', 11) === 0) {
+            $verHash = substr(md5($rawImageUrl), 0, 10);
+            $scriptDir = str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/api/projects.php')));
+            $apiPath = preg_match('#/api$#', $scriptDir) ? $scriptDir : (rtrim($scriptDir, '/') . '/api');
+            $publicImageUrl = "{$apiPath}/project_image.php?id={$id}&v={$verHash}";
+        } else {
+            $publicImageUrl = $rawImageUrl;
+        }
+
         return [
-            'id'            => (int)($row['id'] ?? 0),
+            'id'            => $id,
             'title'         => (string)($row['title'] ?? ''),
             'description'   => (string)($row['description'] ?? ''),
-            'image_url'     => (string)($row['image_url'] ?? ''),
+            'image_url'     => $publicImageUrl,
             'tags'          => $rawTags,
             'tags_list'     => $tagsList,
             'tag_count'     => isset($row['tag_count']) ? (int)$row['tag_count'] : count($tagsList),

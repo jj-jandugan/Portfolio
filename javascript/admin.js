@@ -379,9 +379,16 @@ async function loadProjectsCMS() {
 
     try {
         const res = await fetch(`${CMS_API_BASE}/projects.php`, { credentials: 'same-origin' });
-        const json = await res.json();
+        const rawText = await res.text();
+        let json = null;
+        try {
+            json = JSON.parse(rawText);
+        } catch (parseErr) {
+            console.error('Non-JSON response from projects API:', res.status, rawText.slice(0, 300));
+            throw new Error(`Invalid JSON response (HTTP ${res.status})`);
+        }
 
-        if (json.success && Array.isArray(json.data)) {
+        if (json && json.success && Array.isArray(json.data)) {
             cmsProjectsCache.clear();
             json.data.forEach(p => {
                 cmsProjectsCache.set(Number(p.id), p);
@@ -389,7 +396,8 @@ async function loadProjectsCMS() {
             renderProjectsCMS(json.data);
             updateStat('stat-projects-count', json.data.length);
         } else {
-            listEl.innerHTML = '<div class="cms-loading-placeholder">Failed to load projects.</div>';
+            const errMsg = escapeHtml((json && json.error) || 'Failed to load projects.');
+            listEl.innerHTML = `<div class="cms-error-placeholder">${errMsg}</div>`;
         }
     } catch (err) {
         console.error('Error loading projects in CMS:', err);
@@ -398,7 +406,7 @@ async function loadProjectsCMS() {
 }
 
 /**
- * Format stored image URL/Data URI into a compact, readable label for CMS UI
+ * Format stored image URL/Data URI/Stream Endpoint into a compact, readable label for CMS UI
  */
 function formatImagePathLabel(rawUrl) {
     const val = String(rawUrl || '').trim();
@@ -407,6 +415,9 @@ function formatImagePathLabel(rawUrl) {
         const match = val.match(/^data:image\/([a-zA-Z0-9+.-]+);/i);
         const ext = match && match[1] ? match[1].toUpperCase().replace('JPEG', 'JPG') : 'IMAGE';
         return `Uploaded Banner (${ext})`;
+    }
+    if (val.includes('project_image.php')) {
+        return 'Uploaded Banner Image';
     }
     return val;
 }
@@ -590,7 +601,7 @@ function updateImagePreviewPanel(src, labelText, showRemoveOption) {
     if (pathCode) {
         if (src.startsWith('blob:')) {
             pathCode.textContent = 'Pending upload';
-        } else if (src.startsWith('data:image/')) {
+        } else if (src.startsWith('data:image/') || src.includes('project_image.php')) {
             pathCode.textContent = formatImagePathLabel(src);
         } else {
             pathCode.textContent = src;
@@ -599,6 +610,68 @@ function updateImagePreviewPanel(src, labelText, showRemoveOption) {
     if (removeLabel) {
         removeLabel.classList.toggle('is-hidden', !showRemoveOption);
     }
+}
+
+/**
+ * Compress large raster images in the browser before upload so multipart POST bodies
+ * stay small and fast under Vercel's 4.5 MB serverless request limit
+ */
+async function optimizeImageFileForUpload(file) {
+    if (!file || file.type === 'image/gif' || file.size < 450 * 1024) {
+        return file;
+    }
+
+    return new Promise((resolve) => {
+        const objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+
+        img.onload = () => {
+            URL.revokeObjectURL(objectUrl);
+            const maxWidth = 1360;
+            let targetW = img.naturalWidth || img.width;
+            let targetH = img.naturalHeight || img.height;
+
+            if (!targetW || !targetH) {
+                resolve(file);
+                return;
+            }
+
+            if (targetW > maxWidth) {
+                targetH = Math.max(1, Math.round((targetH * maxWidth) / targetW));
+                targetW = maxWidth;
+            }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = targetW;
+            canvas.height = targetH;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+                resolve(file);
+                return;
+            }
+
+            ctx.drawImage(img, 0, 0, targetW, targetH);
+            canvas.toBlob((blob) => {
+                if (!blob || blob.size >= file.size) {
+                    resolve(file);
+                    return;
+                }
+                const baseName = file.name.replace(/\.[^.]+$/, '') || 'project_banner';
+                const compressedFile = new File([blob], `${baseName}.webp`, {
+                    type: 'image/webp',
+                    lastModified: Date.now()
+                });
+                resolve(compressedFile);
+            }, 'image/webp', 0.84);
+        };
+
+        img.onerror = () => {
+            URL.revokeObjectURL(objectUrl);
+            resolve(file);
+        };
+
+        img.src = objectUrl;
+    });
 }
 
 /**
@@ -613,6 +686,7 @@ function bindProjectForm() {
 
         const idVal = document.getElementById('project-id').value.trim();
         const title = document.getElementById('project-title').value.trim();
+        const fileInput = document.getElementById('project-image-file');
         const submitBtn = document.getElementById('project-submit-btn');
 
         if (!title) {
@@ -629,6 +703,10 @@ function bindProjectForm() {
         submitBtn.disabled = true;
 
         try {
+            if (fileInput && fileInput.files && fileInput.files[0]) {
+                const optimized = await optimizeImageFileForUpload(fileInput.files[0]);
+                formData.set('project_image', optimized, optimized.name);
+            }
             // Send POST with multipart/form-data so PHP populates $_POST and $_FILES['project_image']
             const res = await fetch(`${CMS_API_BASE}/projects.php`, {
                 method: 'POST',
@@ -697,7 +775,7 @@ function toggleProjectForm(show) {
 
 function populateEditProject(project) {
     const existingImg = project.image_url || '';
-    const isInlineDataUri = existingImg.startsWith('data:image/');
+    const isStoredDbBanner = existingImg.startsWith('data:image/') || existingImg.includes('project_image.php');
 
     document.getElementById('project-id').value = project.id;
     document.getElementById('project-title').value = project.title || '';
@@ -707,8 +785,8 @@ function populateEditProject(project) {
         : (project.tags || '');
     document.getElementById('project-github').value = project.github_url || '';
     document.getElementById('project-demo').value = project.demo_url || '';
-    document.getElementById('project-img').value = isInlineDataUri ? '' : existingImg;
-    document.getElementById('project-existing-img').value = isInlineDataUri ? '' : existingImg;
+    document.getElementById('project-img').value = isStoredDbBanner ? '' : existingImg;
+    document.getElementById('project-existing-img').value = isStoredDbBanner ? '' : existingImg;
 
     const fileInput = document.getElementById('project-image-file');
     if (fileInput) fileInput.value = '';

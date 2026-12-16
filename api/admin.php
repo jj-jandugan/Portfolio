@@ -356,9 +356,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['project_form_action']
                 $finalImage = $upload['path'];
             } elseif ($removeImg) {
                 $finalImage = '';
-            } elseif ($manualImg !== '') {
+            } elseif ($manualImg !== '' && strpos($manualImg, 'project_image.php') === false) {
                 $finalImage = $manualImg;
-            } elseif ($existingImg !== '') {
+            } elseif ($existingImg !== '' && strpos($existingImg, 'project_image.php') === false) {
                 $finalImage = $existingImg;
             } else {
                 $curStmt = $conn->prepare('SELECT image_url FROM projects WHERE id = ?');
@@ -409,7 +409,13 @@ try {
     $projRow = $projRes ? $projRes->fetch() : null;
     $projCount = (int)($projRow['cnt'] ?? 0);
 } catch (PDOException $e) {
-    error_log('Projects count error: ' . $e->getMessage());
+    try {
+        $projRes = $conn->query('SELECT COUNT(*) AS cnt FROM projects');
+        $projRow = $projRes ? $projRes->fetch() : null;
+        $projCount = (int)($projRow['cnt'] ?? 0);
+    } catch (PDOException $inner) {
+        error_log('Projects count error: ' . $inner->getMessage());
+    }
 }
 
 $skillCount = 0;
