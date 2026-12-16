@@ -28,7 +28,6 @@ if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
                     <li><a href="#skills">Skills</a></li>
                     <li><a href="#projects">Projects</a></li>
                     <li><a href="#contact">Contact</a></li>
-                    <li><a href="admin.php" class="admin-nav-link">Admin CMS</a></li>
                 </ul>
             </nav>
         </div>
@@ -236,13 +235,13 @@ if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
                         <li><a href="#about">&gt; About</a></li>
                         <li><a href="#skills">&gt; Skills</a></li>
                         <li><a href="#projects">&gt; Projects</a></li>
-                        <li><a href="admin.php">&gt; Admin CMS</a></li>
+                        <li><a href="#contact">&gt; Contact</a></li>
                     </ul>
                 </div>
             </div>
             <div class="footer-bottom">
                 <span>&copy; <span id="current-year">2026</span> Jovel Joy L. Jandugan. All rights reserved.</span>
-                <span>Headless Portfolio // Vanilla JS + PHP REST API</span>
+                <a href="admin.php" class="admin-nav-link">Admin CMS</a>
             </div>
         </div>
     </footer>

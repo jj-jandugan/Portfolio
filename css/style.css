@@ -164,6 +164,11 @@ code {
 }
 
 .admin-nav-link {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--mono-font);
+    font-size: 0.85rem;
+    font-weight: 500;
     color: var(--accent-green) !important;
     border: 1px dashed var(--accent-green);
     padding: 4px 12px !important;
@@ -860,6 +865,8 @@ code {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 16px;
     padding-top: 24px;
     border-top: 1px solid rgba(139, 148, 158, 0.1);
     font-family: var(--mono-font);
