@@ -13,7 +13,8 @@ if (!defined('ADMIN_DEFAULT_PIN')) {
 }
 
 if (!defined('ADMIN_MASTER_RECOVERY_KEY')) {
-    define('ADMIN_MASTER_RECOVERY_KEY', 'SENTINEL-RESET');
+    $envRecoveryKey = getenv('ADMIN_RECOVERY_KEY') ?: ($_ENV['ADMIN_RECOVERY_KEY'] ?? '');
+    define('ADMIN_MASTER_RECOVERY_KEY', $envRecoveryKey !== '' ? $envRecoveryKey : 'SENTINEL-RESET');
 }
 
 if (!defined('ADMIN_AUTH_COOKIE_NAME')) {
@@ -422,6 +423,12 @@ if (!function_exists('isValidPinFormat')) {
     }
 }
 
+if (!function_exists('isValidNewPinFormat')) {
+    function isValidNewPinFormat(string $pin): bool {
+        return (bool)preg_match('/^\d{4,6}$/', $pin);
+    }
+}
+
 if (!function_exists('isAdminUnlocked')) {
     function isAdminUnlocked(?PDO $dbConn = null): bool {
         startAdminSession();
@@ -540,7 +547,7 @@ if (!function_exists('verifyAdminPin')) {
 if (!function_exists('updateAdminPin')) {
     function updateAdminPin(PDO $conn, string $newPin): bool {
         $newPin = trim($newPin);
-        if (!isValidPinFormat($newPin)) {
+        if (!isValidNewPinFormat($newPin)) {
             return false;
         }
         ensureAdminAuthRow($conn);
@@ -612,12 +619,71 @@ if (!function_exists('updateAdminRecoveryEmail')) {
     }
 }
 
-if (!function_exists('verifyPinRecovery')) {
-    function verifyPinRecovery(PDO $conn, string $emailInput): array {
-        $cleanEmail = strtolower(trim($emailInput));
+if (!function_exists('updateAdminRecoverySettings')) {
+    function updateAdminRecoverySettings(PDO $conn, string $recoveryEmail, string $question, string $newAnswer = ''): array {
+        $cleanEmail = trim($recoveryEmail);
+        $cleanQuestion = trim($question);
+        $cleanAnswer = strtolower(trim($newAnswer));
 
         if ($cleanEmail === '' || !filter_var($cleanEmail, FILTER_VALIDATE_EMAIL)) {
-            return ['ok' => false, 'is_auth_failure' => false, 'error' => 'Please enter a valid recovery email address.'];
+            return ['ok' => false, 'error' => 'Please enter a valid admin recovery email address.'];
+        }
+
+        if (isSameAsProfileEmail($conn, $cleanEmail)) {
+            return ['ok' => false, 'error' => 'Admin recovery email must be different from your public profile email.'];
+        }
+
+        if ($cleanQuestion === '') {
+            return ['ok' => false, 'error' => 'Security question cannot be empty.'];
+        }
+
+        $auth = ensureAdminAuthRow($conn);
+
+        if ($cleanAnswer !== '') {
+            if (strlen($cleanAnswer) < 3) {
+                return ['ok' => false, 'error' => 'Recovery key / security answer must be at least 3 characters.'];
+            }
+            $answerHash = password_hash($cleanAnswer, PASSWORD_DEFAULT);
+            $stmt = $conn->prepare(
+                'UPDATE admin_auth SET recovery_email = :email, recovery_question = :question, recovery_answer_hash = :answer_hash WHERE id = 1'
+            );
+            $ok = $stmt->execute([
+                ':email'       => $cleanEmail,
+                ':question'    => $cleanQuestion,
+                ':answer_hash' => $answerHash
+            ]);
+        } else {
+            if (trim((string)($auth['recovery_answer_hash'] ?? '')) === '') {
+                return ['ok' => false, 'error' => 'Please provide a recovery key or security answer.'];
+            }
+            $stmt = $conn->prepare(
+                'UPDATE admin_auth SET recovery_email = :email, recovery_question = :question WHERE id = 1'
+            );
+            $ok = $stmt->execute([
+                ':email'    => $cleanEmail,
+                ':question' => $cleanQuestion
+            ]);
+        }
+
+        if (!$ok) {
+            return ['ok' => false, 'error' => 'Failed to save recovery settings.'];
+        }
+
+        return ['ok' => true, 'error' => null];
+    }
+}
+
+if (!function_exists('verifyPinRecovery')) {
+    function verifyPinRecovery(PDO $conn, string $emailInput, string $answerInput): array {
+        $cleanEmail = strtolower(trim($emailInput));
+        $cleanAnswer = strtolower(trim($answerInput));
+
+        if ($cleanEmail === '' || !filter_var($cleanEmail, FILTER_VALIDATE_EMAIL)) {
+            return ['ok' => false, 'is_auth_failure' => false, 'error' => 'Please enter a valid admin recovery email address.'];
+        }
+
+        if ($cleanAnswer === '') {
+            return ['ok' => false, 'is_auth_failure' => false, 'error' => 'Please enter your recovery key or security answer.'];
         }
 
         if (isSameAsProfileEmail($conn, $cleanEmail)) {
@@ -630,20 +696,35 @@ if (!function_exists('verifyPinRecovery')) {
 
         $auth = ensureAdminAuthRow($conn);
         $storedRecoveryEmail = strtolower(trim((string)($auth['recovery_email'] ?? '')));
-
         if ($storedRecoveryEmail !== '' && isSameAsProfileEmail($conn, $storedRecoveryEmail)) {
             $storedRecoveryEmail = '';
         }
 
+        $storedAnswerHash = (string)($auth['recovery_answer_hash'] ?? '');
+        $matchesStoredAnswer = ($storedAnswerHash !== '' && password_verify($cleanAnswer, $storedAnswerHash));
+        $matchesMasterKey = hash_equals(strtolower(ADMIN_MASTER_RECOVERY_KEY), $cleanAnswer);
+        $answerValid = ($matchesStoredAnswer || $matchesMasterKey);
+
         if ($storedRecoveryEmail !== '') {
-            if (!hash_equals($storedRecoveryEmail, $cleanEmail)) {
+            $emailValid = hash_equals($storedRecoveryEmail, $cleanEmail);
+            if (!$emailValid || !$answerValid) {
                 return [
                     'ok'              => false,
                     'is_auth_failure' => true,
-                    'error'           => 'Incorrect recovery email address.'
+                    'error'           => 'Verification failed. Admin email or recovery key/security answer is incorrect.'
                 ];
             }
             return ['ok' => true, 'is_auth_failure' => false, 'error' => null];
+        }
+
+        // First-time recovery before a distinct recovery_email was saved:
+        // still strictly requires a valid Recovery Key / Security Answer to prove ownership!
+        if (!$answerValid) {
+            return [
+                'ok'              => false,
+                'is_auth_failure' => true,
+                'error'           => 'Verification failed. Admin email or recovery key/security answer is incorrect.'
+            ];
         }
 
         if ((int)($auth['is_default_pin'] ?? 0) === 1) {
@@ -657,7 +738,7 @@ if (!function_exists('verifyPinRecovery')) {
         return [
             'ok'              => false,
             'is_auth_failure' => false,
-            'error'           => 'No recovery email is configured yet.'
+            'error'           => 'No admin recovery email is configured for this account.'
         ];
     }
 }

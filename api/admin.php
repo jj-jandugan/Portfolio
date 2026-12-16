@@ -7,6 +7,10 @@ $rawRecoveryEmail = trim((string)($authMeta['recovery_email'] ?? ''));
 $currentRecoveryEmail = ($rawRecoveryEmail !== '' && !isSameAsProfileEmail($conn, $rawRecoveryEmail))
     ? $rawRecoveryEmail
     : '';
+$recoveryQuestion = trim((string)($authMeta['recovery_question'] ?? 'What is your Admin Recovery Key?'));
+if ($recoveryQuestion === '') {
+    $recoveryQuestion = 'What is your Admin Recovery Key?';
+}
 $emailHint = getMaskedAdminEmailHint($conn);
 $isDefaultPin = ((int)($authMeta['is_default_pin'] ?? 0) === 1);
 
@@ -51,35 +55,32 @@ if (!isAdminUnlocked($conn) && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_
     } elseif ($gateAction === 'reset_pin') {
         $activePinPanel = 'reset';
         $prefillResetEmail = trim((string)($_POST['recovery_email'] ?? ''));
-        $useDefault = !empty($_POST['reset_to_default']) && (string)$_POST['reset_to_default'] === '1';
-        $newPin = $useDefault ? ADMIN_DEFAULT_PIN : trim((string)($_POST['new_pin'] ?? ''));
+        $submittedAnswer = trim((string)($_POST['recovery_answer'] ?? ''));
+        $newPin = trim((string)($_POST['new_pin'] ?? ''));
+        $confirmPin = trim((string)($_POST['confirm_pin'] ?? ''));
 
         if ($waitSeconds > 0) {
             $pinGateError = "Too many failed attempts. Please wait {$waitSeconds} seconds.";
-        } elseif ($prefillResetEmail === '') {
-            $pinGateError = 'Please enter your PIN recovery email address.';
-        } elseif (!isValidPinFormat($newPin)) {
-            $pinGateError = 'New PIN must be 4 to 8 numeric digits (0-9).';
+        } elseif ($prefillResetEmail === '' || $submittedAnswer === '') {
+            $pinGateError = 'Admin email address and recovery key / security answer are both required.';
+        } elseif (!isValidNewPinFormat($newPin)) {
+            $pinGateError = 'New PIN must be 4 to 6 numeric digits (0-9).';
+        } elseif ($newPin !== $confirmPin) {
+            $pinGateError = 'New PIN and Confirm New PIN do not match.';
         } else {
-            $verify = verifyPinRecovery($conn, $prefillResetEmail);
+            $verify = verifyPinRecovery($conn, $prefillResetEmail, $submittedAnswer);
             if (!$verify['ok']) {
                 if (!empty($verify['is_auth_failure'])) {
                     $lockedFor = recordFailedPinAttempt();
                     $pinGateError = $lockedFor > 0
-                        ? "Incorrect recovery email. Locked for {$lockedFor} seconds due to repeated attempts."
+                        ? "Verification failed. Locked for {$lockedFor} seconds due to repeated attempts."
                         : (string)$verify['error'];
                 } else {
                     $pinGateError = (string)$verify['error'];
                 }
             } else {
                 try {
-                    if ($useDefault) {
-                        $defaultHash = password_hash(ADMIN_DEFAULT_PIN, PASSWORD_DEFAULT);
-                        $stmt = $conn->prepare('UPDATE admin_auth SET pin_hash = ?, is_default_pin = 1 WHERE id = 1');
-                        $saved = $stmt->execute([$defaultHash]);
-                    } else {
-                        $saved = updateAdminPin($conn, $newPin);
-                    }
+                    $saved = updateAdminPin($conn, $newPin);
                 } catch (PDOException $e) {
                     error_log('Admin PIN reset error: ' . $e->getMessage());
                     $saved = false;
@@ -133,11 +134,11 @@ if (!isAdminUnlocked($conn)):
 
                 <span class="section-tag">Access Control</span>
                 <h1 class="pin-gate-title">Admin PIN Required</h1>
-                <p class="pin-gate-subtitle">Enter your 4 to 8 digit numeric PIN to access the portfolio CMS.</p>
+                <p class="pin-gate-subtitle">Enter your 4 to 6 digit numeric PIN to access the portfolio CMS.</p>
 
                 <?php if ($isDefaultPin): ?>
                 <div class="pin-setup-notice">
-                    Default PIN: <code>1234</code> &bull; You can customize it anytime in <strong>PIN &amp; Security</strong>.
+                    Default PIN: <code>1234</code> &bull; Default Recovery Key: <code>SENTINEL-RESET</code> (customize both in <strong>PIN &amp; Security</strong> after unlocking).
                 </div>
                 <?php endif; ?>
 
@@ -188,7 +189,7 @@ if (!isAdminUnlocked($conn)):
                 </div>
             </div>
 
-            <!-- Panel 2: Easy Forgot PIN / Reset PIN Form -->
+            <!-- Panel 2: 4-Field Forgot PIN / Reset PIN Flow -->
             <div id="pin-reset-panel" class="pin-gate-panel<?= $activePinPanel === 'reset' ? '' : ' is-hidden' ?>">
                 <div class="pin-gate-icon-wrap" aria-hidden="true">
                     <svg viewBox="0 0 24 24">
@@ -196,17 +197,13 @@ if (!isAdminUnlocked($conn)):
                     </svg>
                 </div>
 
-                <span class="section-tag">Quick Recovery</span>
+                <span class="section-tag">Account Recovery</span>
                 <h1 class="pin-gate-title">Reset Forgotten PIN</h1>
-                <p class="pin-gate-subtitle">Enter your private PIN recovery email (different from your public profile email) and choose a new PIN.</p>
+                <p class="pin-gate-subtitle">Verify ownership with your registered admin recovery email and recovery key / security answer to set a new 4&ndash;6 digit PIN.</p>
 
                 <?php if ($emailHint !== ''): ?>
                 <div class="pin-setup-notice">
-                    PIN Recovery Email Hint: <code><?= htmlspecialchars($emailHint) ?></code>
-                </div>
-                <?php else: ?>
-                <div class="pin-setup-notice">
-                    Enter a private recovery email (must be different from your public profile email) to set or reset your PIN.
+                    Registered Recovery Email: <code><?= htmlspecialchars($emailHint) ?></code>
                 </div>
                 <?php endif; ?>
 
@@ -218,53 +215,100 @@ if (!isAdminUnlocked($conn)):
 
                 <form id="pin-reset-form" method="POST" action="admin.php" autocomplete="off">
                     <input type="hidden" name="pin_gate_action" value="reset_pin">
-                    <input type="hidden" id="reset-to-default-flag" name="reset_to_default" value="0">
 
                     <div class="form-group">
-                        <label class="input-label" for="reset-admin-email">PIN Recovery Email (Not Profile Email)</label>
+                        <label class="input-label" for="reset-admin-email">Admin Email Address</label>
                         <input
                             type="email"
                             id="reset-admin-email"
                             name="recovery_email"
                             class="terminal-input"
-                            placeholder="<?= $emailHint !== '' ? htmlspecialchars($emailHint) : 'e.g. recovery.email@gmail.com' ?>"
+                            placeholder="<?= $emailHint !== '' ? htmlspecialchars($emailHint) : 'e.g. admin.recovery@gmail.com' ?>"
                             value="<?= htmlspecialchars($prefillResetEmail) ?>"
                             required
                         >
                     </div>
 
                     <div class="form-group">
-                        <label class="input-label" for="reset-new-pin">New PIN (4&ndash;8 Digits)</label>
+                        <label class="input-label" for="reset-recovery-answer">
+                            Recovery Key / Security Answer &mdash; <?= htmlspecialchars($recoveryQuestion) ?>
+                        </label>
                         <div class="pin-input-group">
                             <input
                                 type="password"
-                                id="reset-new-pin"
-                                name="new_pin"
-                                class="terminal-input pin-code-input"
-                                inputmode="numeric"
-                                pattern="\d{4,8}"
-                                maxlength="8"
-                                placeholder="Enter new 4-8 digit PIN"
-                                data-numeric-pin="1"
+                                id="reset-recovery-answer"
+                                name="recovery_answer"
+                                class="terminal-input"
+                                placeholder="Enter recovery key or security answer"
+                                required
                             >
                             <button
                                 type="button"
                                 class="pin-visibility-btn"
-                                data-toggle-pin="reset-new-pin"
-                                aria-label="Show or hide new PIN"
-                                title="Show / Hide PIN"
+                                data-toggle-pin="reset-recovery-answer"
+                                aria-label="Show or hide recovery key or answer"
+                                title="Show / Hide"
                             >Show</button>
                         </div>
                     </div>
 
-                    <div class="pin-reset-actions">
-                        <button type="submit" id="pin-reset-submit" class="btn btn-solid btn-full">
-                            Reset PIN &amp; Unlock
-                        </button>
-                        <button type="button" id="btn-reset-default-pin" class="btn btn-outline btn-full">
-                            Quick Reset to Default PIN (1234)
-                        </button>
+                    <div class="grid grid-2">
+                        <div class="form-group">
+                            <label class="input-label" for="reset-new-pin">New PIN (4&ndash;6 Digits)</label>
+                            <div class="pin-input-group">
+                                <input
+                                    type="password"
+                                    id="reset-new-pin"
+                                    name="new_pin"
+                                    class="terminal-input pin-code-input"
+                                    inputmode="numeric"
+                                    pattern="\d{4,6}"
+                                    maxlength="6"
+                                    placeholder="&bull;&bull;&bull;&bull;"
+                                    data-numeric-pin="1"
+                                    data-pin-max="6"
+                                    required
+                                >
+                                <button
+                                    type="button"
+                                    class="pin-visibility-btn"
+                                    data-toggle-pin="reset-new-pin"
+                                    aria-label="Show or hide new PIN"
+                                    title="Show / Hide PIN"
+                                >Show</button>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="input-label" for="reset-confirm-pin">Confirm New PIN</label>
+                            <div class="pin-input-group">
+                                <input
+                                    type="password"
+                                    id="reset-confirm-pin"
+                                    name="confirm_pin"
+                                    class="terminal-input pin-code-input"
+                                    inputmode="numeric"
+                                    pattern="\d{4,6}"
+                                    maxlength="6"
+                                    placeholder="&bull;&bull;&bull;&bull;"
+                                    data-numeric-pin="1"
+                                    data-pin-max="6"
+                                    required
+                                >
+                                <button
+                                    type="button"
+                                    class="pin-visibility-btn"
+                                    data-toggle-pin="reset-confirm-pin"
+                                    aria-label="Show or hide confirm PIN"
+                                    title="Show / Hide PIN"
+                                >Show</button>
+                            </div>
+                        </div>
                     </div>
+
+                    <button type="submit" id="pin-reset-submit" class="btn btn-solid btn-full">
+                        Verify &amp; Reset PIN
+                    </button>
                 </form>
 
                 <div class="pin-gate-footer-links">
@@ -757,37 +801,91 @@ try {
                             <div>
                                 <span class="section-tag">Access Control &amp; Recovery</span>
                                 <h2>PIN &amp; Security</h2>
-                                <p>Set a dedicated private Recovery Email (different from your public profile email) and manage your 4&ndash;8 digit Admin PIN.</p>
+                                <p>Configure your private Admin Recovery Email + Security Answer (used on the Forgot-PIN screen) and manage your 4&ndash;6 digit Admin PIN.</p>
                             </div>
                         </div>
 
                         <div class="security-recovery-banner">
-                            <span>Active PIN Recovery Email:</span>
-                            <code id="active-recovery-email-badge"><?= $currentRecoveryEmail !== '' ? htmlspecialchars($currentRecoveryEmail) : 'Not set yet — add a private recovery email below' ?></code>
+                            <span>Active Admin Recovery Email:</span>
+                            <code id="active-recovery-email-badge"><?= $currentRecoveryEmail !== '' ? htmlspecialchars($currentRecoveryEmail) : 'Not set yet — configure below before changing PIN' ?></code>
                         </div>
 
                         <div class="grid grid-2 security-panels-grid">
-                            <!-- Subpanel 1: Private PIN Recovery Email -->
+                            <!-- Subpanel 1: Forgot-PIN Account Recovery Settings -->
                             <div class="security-subpanel">
-                                <h3 class="security-subpanel-title">PIN Recovery Email</h3>
+                                <h3 class="security-subpanel-title">Forgot-PIN Recovery Setup</h3>
                                 <p class="field-hint security-subpanel-desc">
-                                    Used to reset your PIN if you forget it. Must be different from your public profile email<?= !empty($profile['email']) ? ' (<code>' . htmlspecialchars($profile['email']) . '</code>)' : '' ?>.
+                                    Identifies your admin account and proves ownership on the Forgot-PIN screen. Recovery email must differ from your public profile email<?= !empty($profile['email']) ? ' (<code>' . htmlspecialchars($profile['email']) . '</code>)' : '' ?>.
                                 </p>
 
-                                <form id="recovery-email-form" autocomplete="off">
+                                <form id="recovery-settings-form" autocomplete="off">
                                     <div class="form-group">
-                                        <label class="input-label" for="sec-recovery-email">Private Recovery Email</label>
+                                        <label class="input-label" for="sec-recovery-email">Admin Recovery Email</label>
                                         <input
                                             type="email"
                                             id="sec-recovery-email"
                                             class="terminal-input"
-                                            placeholder="e.g. backup.recovery@gmail.com"
+                                            placeholder="e.g. admin.recovery@gmail.com"
                                             value="<?= htmlspecialchars($currentRecoveryEmail) ?>"
                                             required
                                         >
                                     </div>
-                                    <button type="submit" id="btn-save-recovery-email" class="btn btn-solid">
-                                        Save Recovery Email
+
+                                    <div class="form-group">
+                                        <label class="input-label" for="sec-recovery-question">Security Question Prompt</label>
+                                        <input
+                                            type="text"
+                                            id="sec-recovery-question"
+                                            class="terminal-input"
+                                            placeholder="e.g. What is my secret recovery phrase?"
+                                            value="<?= htmlspecialchars($recoveryQuestion) ?>"
+                                            required
+                                        >
+                                    </div>
+
+                                    <div class="form-group">
+                                        <label class="input-label" for="sec-recovery-answer">New Recovery Key / Security Answer</label>
+                                        <div class="pin-input-group">
+                                            <input
+                                                type="password"
+                                                id="sec-recovery-answer"
+                                                class="terminal-input"
+                                                placeholder="Enter new answer (or leave blank to keep current)"
+                                            >
+                                            <button
+                                                type="button"
+                                                class="pin-visibility-btn"
+                                                data-toggle-pin="sec-recovery-answer"
+                                                aria-label="Show or hide recovery answer"
+                                            >Show</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="form-group">
+                                        <label class="input-label" for="rec-current-pin">Current PIN (To Authorize)</label>
+                                        <div class="pin-input-group">
+                                            <input
+                                                type="password"
+                                                id="rec-current-pin"
+                                                class="terminal-input"
+                                                inputmode="numeric"
+                                                pattern="\d{4,8}"
+                                                maxlength="8"
+                                                placeholder="Enter current PIN"
+                                                data-numeric-pin="1"
+                                                required
+                                            >
+                                            <button
+                                                type="button"
+                                                class="pin-visibility-btn"
+                                                data-toggle-pin="rec-current-pin"
+                                                aria-label="Show or hide current PIN"
+                                            >Show</button>
+                                        </div>
+                                    </div>
+
+                                    <button type="submit" id="btn-save-recovery" class="btn btn-solid">
+                                        Save Recovery Settings
                                     </button>
                                 </form>
                             </div>
@@ -795,7 +893,7 @@ try {
                             <!-- Subpanel 2: Change Admin PIN -->
                             <div class="security-subpanel">
                                 <h3 class="security-subpanel-title">Change Admin PIN</h3>
-                                <p class="field-hint security-subpanel-desc">Update your 4 to 8 digit numeric PIN used to unlock Sentinel CMS.</p>
+                                <p class="field-hint security-subpanel-desc">Set a new 4 to 6 digit numeric PIN and confirm it to prevent typos.</p>
 
                                 <form id="change-pin-form" autocomplete="off">
                                     <div class="form-group">
@@ -820,18 +918,20 @@ try {
                                             >Show</button>
                                         </div>
                                     </div>
+
                                     <div class="form-group">
-                                        <label class="input-label" for="sec-new-pin">New PIN (4&ndash;8 Digits)</label>
+                                        <label class="input-label" for="sec-new-pin">New PIN (4&ndash;6 Digits)</label>
                                         <div class="pin-input-group">
                                             <input
                                                 type="password"
                                                 id="sec-new-pin"
                                                 class="terminal-input"
                                                 inputmode="numeric"
-                                                pattern="\d{4,8}"
-                                                maxlength="8"
-                                                placeholder="Enter new 4-8 digit PIN"
+                                                pattern="\d{4,6}"
+                                                maxlength="6"
+                                                placeholder="Enter new 4-6 digit PIN"
                                                 data-numeric-pin="1"
+                                                data-pin-max="6"
                                                 required
                                             >
                                             <button
@@ -842,6 +942,31 @@ try {
                                             >Show</button>
                                         </div>
                                     </div>
+
+                                    <div class="form-group">
+                                        <label class="input-label" for="sec-confirm-pin">Confirm New PIN</label>
+                                        <div class="pin-input-group">
+                                            <input
+                                                type="password"
+                                                id="sec-confirm-pin"
+                                                class="terminal-input"
+                                                inputmode="numeric"
+                                                pattern="\d{4,6}"
+                                                maxlength="6"
+                                                placeholder="Re-enter new 4-6 digit PIN"
+                                                data-numeric-pin="1"
+                                                data-pin-max="6"
+                                                required
+                                            >
+                                            <button
+                                                type="button"
+                                                class="pin-visibility-btn"
+                                                data-toggle-pin="sec-confirm-pin"
+                                                aria-label="Show or hide confirm PIN"
+                                            >Show</button>
+                                        </div>
+                                    </div>
+
                                     <button type="submit" id="btn-save-pin" class="btn btn-solid">
                                         Update Admin PIN
                                     </button>

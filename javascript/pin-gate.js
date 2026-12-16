@@ -1,10 +1,11 @@
 /**
- * Sentinel CMS PIN Gate & Easy Forgot-PIN Recovery Logic
+ * Sentinel CMS PIN Gate & 4-Field Forgot-PIN Recovery Logic
  * Pure Vanilla JavaScript (Zero frameworks, zero inline scripts/styles)
  */
 
 document.addEventListener('DOMContentLoaded', () => {
     const API_BASE = /\/api(\/|$)/.test(window.location.pathname) ? '.' : 'api';
+
     const unlockPanel = document.getElementById('pin-unlock-panel');
     const resetPanel = document.getElementById('pin-reset-panel');
     const showResetBtn = document.getElementById('btn-show-reset-panel');
@@ -17,11 +18,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const resetForm = document.getElementById('pin-reset-form');
     const resetEmail = document.getElementById('reset-admin-email');
+    const resetAnswer = document.getElementById('reset-recovery-answer');
     const resetNewPin = document.getElementById('reset-new-pin');
-    const resetDefaultFlag = document.getElementById('reset-to-default-flag');
+    const resetConfirmPin = document.getElementById('reset-confirm-pin');
     const resetFeedback = document.getElementById('pin-reset-feedback');
     const resetSubmit = document.getElementById('pin-reset-submit');
-    const resetDefaultBtn = document.getElementById('btn-reset-default-pin');
 
     const setGateAlert = (box, message, type = 'error') => {
         if (!box) return;
@@ -34,10 +35,11 @@ document.addEventListener('DOMContentLoaded', () => {
         box.className = `pin-gate-alert ${type}`;
     };
 
-    // Enforce numeric-only digits (0-9) on PIN fields
+    // Enforce numeric-only digits (0-9) on PIN fields (6 digits for new PINs, up to 8 for unlock compatibility)
     document.querySelectorAll('input[data-numeric-pin]').forEach(input => {
+        const maxDigits = Number(input.dataset.pinMax) || 8;
         input.addEventListener('input', () => {
-            const sanitized = input.value.replace(/\D+/g, '').slice(0, 8);
+            const sanitized = input.value.replace(/\D+/g, '').slice(0, maxDigits);
             if (input.value !== sanitized) {
                 input.value = sanitized;
             }
@@ -86,7 +88,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const pin = unlockInput.value.trim();
 
             if (!/^\d{4,8}$/.test(pin)) {
-                setGateAlert(unlockFeedback, 'Please enter a valid 4 to 8 digit numeric PIN.', 'error');
+                setGateAlert(unlockFeedback, 'Please enter a valid 4 to 6 digit numeric PIN.', 'error');
                 unlockInput.focus();
                 return;
             }
@@ -130,74 +132,81 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Shared Reset Request Executor (supports custom new PIN or 1-click default 1234 reset)
-    const executePinReset = async (useDefaultPin) => {
-        const recovery_email = resetEmail ? resetEmail.value.trim() : '';
-        const new_pin = useDefaultPin ? '1234' : (resetNewPin ? resetNewPin.value.trim() : '');
+    // Handle 4-Field Forgot-PIN Reset Form Submission
+    if (resetForm) {
+        resetForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
 
-        if (resetEmail && !recovery_email) {
-            setGateAlert(resetFeedback, 'Please enter your PIN recovery email address.', 'error');
-            resetEmail.focus();
-            return;
-        }
+            const recovery_email = resetEmail ? resetEmail.value.trim() : '';
+            const recovery_answer = resetAnswer ? resetAnswer.value.trim() : '';
+            const new_pin = resetNewPin ? resetNewPin.value.trim() : '';
+            const confirm_pin = resetConfirmPin ? resetConfirmPin.value.trim() : '';
 
-        if (!useDefaultPin && !/^\d{4,8}$/.test(new_pin)) {
-            setGateAlert(resetFeedback, 'Please enter a 4 to 8 digit numeric PIN (or click Quick Reset to 1234).', 'error');
-            if (resetNewPin) resetNewPin.focus();
-            return;
-        }
-
-        if (resetSubmit) resetSubmit.disabled = true;
-        if (resetDefaultBtn) resetDefaultBtn.disabled = true;
-        setGateAlert(resetFeedback, '');
-
-        try {
-            const res = await fetch(`${API_BASE}/pin.php`, {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json'
-                },
-                body: JSON.stringify({
-                    action: 'reset_pin',
-                    recovery_email,
-                    new_pin,
-                    reset_to_default: useDefaultPin
-                })
-            });
-
-            const json = await res.json();
-            if (res.ok && json.success) {
-                setGateAlert(resetFeedback, json.message || 'PIN reset successful! Opening Admin CMS...', 'success');
-                window.location.href = 'admin.php';
+            if (!recovery_email) {
+                setGateAlert(resetFeedback, 'Please enter your registered admin recovery email address.', 'error');
+                if (resetEmail) resetEmail.focus();
                 return;
             }
 
-            setGateAlert(resetFeedback, json.error || 'Incorrect PIN recovery email.', 'error');
-        } catch (err) {
-            console.error('PIN reset error:', err);
-            if (resetDefaultFlag) {
-                resetDefaultFlag.value = useDefaultPin ? '1' : '0';
+            if (!recovery_answer) {
+                setGateAlert(resetFeedback, 'Please enter your recovery key or security answer.', 'error');
+                if (resetAnswer) resetAnswer.focus();
+                return;
             }
-            if (resetForm) resetForm.submit();
-            return;
-        } finally {
-            if (resetSubmit) resetSubmit.disabled = false;
-            if (resetDefaultBtn) resetDefaultBtn.disabled = false;
-        }
-    };
 
-    if (resetForm) {
-        resetForm.addEventListener('submit', (e) => {
-            e.preventDefault();
-            executePinReset(false);
-        });
-    }
+            if (!/^\d{4,6}$/.test(new_pin)) {
+                setGateAlert(resetFeedback, 'New PIN must be 4 to 6 numeric digits (0-9).', 'error');
+                if (resetNewPin) resetNewPin.focus();
+                return;
+            }
 
-    if (resetDefaultBtn) {
-        resetDefaultBtn.addEventListener('click', () => {
-            executePinReset(true);
+            if (new_pin !== confirm_pin) {
+                setGateAlert(resetFeedback, 'New PIN and Confirm New PIN do not match.', 'error');
+                if (resetConfirmPin) resetConfirmPin.focus();
+                return;
+            }
+
+            if (resetSubmit) {
+                resetSubmit.disabled = true;
+                resetSubmit.textContent = 'Verifying & Resetting...';
+            }
+            setGateAlert(resetFeedback, '');
+
+            try {
+                const res = await fetch(`${API_BASE}/pin.php`, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        action: 'reset_pin',
+                        recovery_email,
+                        recovery_answer,
+                        new_pin,
+                        confirm_pin
+                    })
+                });
+
+                const json = await res.json();
+                if (res.ok && json.success) {
+                    setGateAlert(resetFeedback, json.message || 'PIN reset successful! Opening Admin CMS...', 'success');
+                    window.location.href = 'admin.php';
+                    return;
+                }
+
+                setGateAlert(resetFeedback, json.error || 'Verification failed. Check your email and recovery key/answer.', 'error');
+            } catch (err) {
+                console.error('PIN reset error:', err);
+                resetForm.submit();
+                return;
+            } finally {
+                if (resetSubmit) {
+                    resetSubmit.disabled = false;
+                    resetSubmit.textContent = 'Verify & Reset PIN';
+                }
+            }
         });
     }
 });

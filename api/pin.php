@@ -1,6 +1,6 @@
 <?php
 /**
- * Admin PIN Authentication, Lock, Change PIN, Recovery Email & Forgot-PIN Reset Endpoint (PDO)
+ * Admin PIN Authentication, Lock, Change PIN, Recovery Settings & 4-Field Forgot-PIN Reset Endpoint (PDO)
  */
 
 require_once __DIR__ . '/api_helper.php';
@@ -15,6 +15,7 @@ if ($method === 'GET') {
     sendSuccess('PIN status retrieved', [
         'unlocked'           => isAdminUnlocked($conn),
         'email_hint'         => getMaskedAdminEmailHint($conn),
+        'recovery_question'  => (string)($auth['recovery_question'] ?? 'What is your Admin Recovery Key?'),
         'has_recovery_email' => $hasDistinctRecovery,
         'is_default_pin'     => ((int)($auth['is_default_pin'] ?? 0) === 1)
     ]);
@@ -36,7 +37,7 @@ switch ($action) {
 
         $pin = trim((string)($data['pin'] ?? ''));
         if (!isValidPinFormat($pin)) {
-            sendError('Please enter a valid 4 to 8 digit numeric PIN.', 400);
+            sendError('Please enter a valid 4 to 6 digit numeric PIN.', 400);
         }
 
         if (!verifyAdminPin($conn, $pin)) {
@@ -56,18 +57,27 @@ switch ($action) {
         sendSuccess('Admin CMS locked.', ['unlocked' => false]);
         break;
 
-    case 'update_recovery_email':
+    case 'update_recovery':
         requireAdminPinAuth($conn, $data);
 
+        $currentPin = trim((string)($data['current_pin'] ?? ''));
         $recoveryEmail = trim((string)($data['recovery_email'] ?? ''));
-        $result = updateAdminRecoveryEmail($conn, $recoveryEmail);
+        $question = trim((string)($data['recovery_question'] ?? ''));
+        $answer = trim((string)($data['recovery_answer'] ?? ''));
+
+        if (!verifyAdminPin($conn, $currentPin)) {
+            sendError('Current PIN is incorrect. Enter your active PIN to authorize recovery changes.', 401);
+        }
+
+        $result = updateAdminRecoverySettings($conn, $recoveryEmail, $question, $answer);
         if (!$result['ok']) {
             sendError((string)$result['error'], 400);
         }
 
-        sendSuccess('PIN recovery email saved successfully!', [
-            'recovery_email' => $recoveryEmail,
-            'email_hint'     => getMaskedAdminEmailHint($conn)
+        sendSuccess('Recovery email & security answer saved successfully!', [
+            'recovery_email'    => $recoveryEmail,
+            'recovery_question' => $question,
+            'email_hint'        => getMaskedAdminEmailHint($conn)
         ]);
         break;
 
@@ -78,51 +88,40 @@ switch ($action) {
         }
 
         $recoveryEmail = trim((string)($data['recovery_email'] ?? ''));
-        $useDefault = !empty($data['reset_to_default']);
-        $newPin = $useDefault ? ADMIN_DEFAULT_PIN : trim((string)($data['new_pin'] ?? ''));
+        $recoveryAnswer = trim((string)($data['recovery_answer'] ?? ''));
+        $newPin = trim((string)($data['new_pin'] ?? ''));
+        $confirmPin = trim((string)($data['confirm_pin'] ?? ''));
 
-        if ($recoveryEmail === '') {
-            sendError('Please enter your PIN recovery email address.', 400);
+        if ($recoveryEmail === '' || $recoveryAnswer === '') {
+            sendError('Admin email address and recovery key / security answer are both required.', 400);
         }
 
-        if (!isValidPinFormat($newPin)) {
-            sendError('New PIN must be 4 to 8 numeric digits (0-9).', 400);
+        if (!isValidNewPinFormat($newPin)) {
+            sendError('New PIN must be 4 to 6 numeric digits (0-9).', 400);
         }
 
-        $verify = verifyPinRecovery($conn, $recoveryEmail);
+        if ($newPin !== $confirmPin) {
+            sendError('New PIN and Confirm New PIN do not match.', 400);
+        }
+
+        $verify = verifyPinRecovery($conn, $recoveryEmail, $recoveryAnswer);
         if (!$verify['ok']) {
             if (!empty($verify['is_auth_failure'])) {
                 $lockedFor = recordFailedPinAttempt();
                 if ($lockedFor > 0) {
-                    sendError("Incorrect recovery email. Locked for {$lockedFor} seconds due to repeated attempts.", 429);
+                    sendError("Verification failed. Locked for {$lockedFor} seconds due to repeated attempts.", 429);
                 }
                 sendError((string)$verify['error'], 401);
             }
             sendError((string)$verify['error'], 400);
         }
 
-        try {
-            if ($useDefault) {
-                $defaultHash = password_hash(ADMIN_DEFAULT_PIN, PASSWORD_DEFAULT);
-                $stmt = $conn->prepare('UPDATE admin_auth SET pin_hash = ?, is_default_pin = 1 WHERE id = 1');
-                $ok = $stmt->execute([$defaultHash]);
-            } else {
-                $ok = updateAdminPin($conn, $newPin);
-            }
-        } catch (PDOException $e) {
-            error_log('PIN reset DB error: ' . $e->getMessage());
-            $ok = false;
-        }
-
-        if (!$ok) {
+        if (!updateAdminPin($conn, $newPin)) {
             sendError('Failed to save new PIN. Please try again.', 500);
         }
 
         markAdminUnlocked($conn);
-        $msg = $useDefault
-            ? 'PIN reset back to default (1234)! Unlocking Admin CMS...'
-            : 'PIN reset successfully! Unlocking Admin CMS...';
-        sendSuccess($msg, ['unlocked' => true]);
+        sendSuccess('PIN has been reset successfully! Unlocking Admin CMS...', ['unlocked' => true]);
         break;
 
     case 'change_pin':
@@ -131,18 +130,23 @@ switch ($action) {
         $auth = ensureAdminAuthRow($conn);
         $recEmail = trim((string)($auth['recovery_email'] ?? ''));
         if ($recEmail === '' || isSameAsProfileEmail($conn, $recEmail)) {
-            sendError('Please save a PIN Recovery Email (different from your profile email) first before changing your PIN.', 400);
+            sendError('Please save your Admin Recovery Email & Security Answer first before changing your PIN.', 400);
         }
 
         $currentPin = trim((string)($data['current_pin'] ?? ''));
         $newPin = trim((string)($data['new_pin'] ?? ''));
+        $confirmPin = trim((string)($data['confirm_pin'] ?? ''));
 
         if (!verifyAdminPin($conn, $currentPin)) {
             sendError('Current PIN is incorrect.', 401);
         }
 
-        if (!isValidPinFormat($newPin)) {
-            sendError('New PIN must be 4 to 8 numeric digits (0-9).', 400);
+        if (!isValidNewPinFormat($newPin)) {
+            sendError('New PIN must be 4 to 6 numeric digits (0-9).', 400);
+        }
+
+        if ($newPin !== $confirmPin) {
+            sendError('New PIN and Confirm New PIN do not match.', 400);
         }
 
         if ($currentPin === $newPin) {
@@ -153,7 +157,6 @@ switch ($action) {
             sendError('Failed to update PIN in database.', 500);
         }
 
-        // Refresh stateless signed cookie with updated pin_hash so current admin stays unlocked
         markAdminUnlocked($conn);
         sendSuccess('Admin PIN updated successfully!');
         break;
