@@ -438,9 +438,9 @@ function renderProjectsCMS(projects) {
     projects.forEach(project => {
         const id = Number(project.id);
         const title = escapeHtml(project.title);
+        const description = project.description ? escapeHtml(String(project.description).trim()) : '';
         const rawImageUrl = project.image_url ? String(project.image_url) : '';
         const imageUrl = rawImageUrl ? escapeHtml(rawImageUrl) : '';
-        const imageLabel = rawImageUrl ? escapeHtml(formatImagePathLabel(rawImageUrl)) : '';
 
         let tagsArray = [];
         if (Array.isArray(project.tags_list)) {
@@ -460,7 +460,7 @@ function renderProjectsCMS(projects) {
                     ${thumbHtml}
                     <div class="project-cms-info">
                         <div class="project-cms-title">${title}</div>
-                        ${imageLabel ? `<div class="project-cms-meta-path" title="${imageLabel}">${imageLabel}</div>` : ''}
+                        ${description ? `<div class="project-cms-desc" title="${description}">${description}</div>` : ''}
                         <div class="project-cms-tags">
                             ${tagsArray.map(t => `<span class="project-cms-tag">${escapeHtml(t)}</span>`).join('')}
                         </div>
