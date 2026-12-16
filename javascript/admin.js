@@ -951,7 +951,7 @@ function bindLockButtons() {
 }
 
 /**
- * Bind In-Dashboard Forgot-PIN Recovery Settings & Change PIN Forms
+ * Bind In-Dashboard Change PIN Form
  */
 function bindPinSecurityForms() {
     document.querySelectorAll('input[data-numeric-pin]').forEach(input => {
@@ -977,100 +977,6 @@ function bindPinSecurityForms() {
         });
     });
 
-    const recoverySettingsForm = document.getElementById('recovery-settings-form');
-    if (recoverySettingsForm) {
-        recoverySettingsForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-
-            const recEmailEl = document.getElementById('sec-recovery-email');
-            const recQuestionEl = document.getElementById('sec-recovery-question');
-            const recAnswerEl = document.getElementById('sec-recovery-answer');
-            const recPinEl = document.getElementById('rec-current-pin');
-            const saveRecBtn = document.getElementById('btn-save-recovery');
-            const badge = document.getElementById('active-recovery-email-badge');
-            const profileEmailEl = document.getElementById('profile-email');
-            const profileGmailEl = document.getElementById('profile-gmail');
-
-            const recovery_email = recEmailEl ? recEmailEl.value.trim() : '';
-            const recovery_question = recQuestionEl ? recQuestionEl.value.trim() : '';
-            const recovery_answer = recAnswerEl ? recAnswerEl.value.trim() : '';
-            const current_pin = recPinEl ? recPinEl.value.trim() : '';
-
-            const profileEmail = profileEmailEl ? profileEmailEl.value.trim().toLowerCase() : '';
-            const profileGmail = profileGmailEl
-                ? profileGmailEl.value.trim().replace(/^mailto:/i, '').toLowerCase()
-                : '';
-
-            if (!recovery_email) {
-                showToast('Please enter an admin recovery email address.', 'error');
-                if (recEmailEl) recEmailEl.focus();
-                return;
-            }
-
-            if (
-                (profileEmail && recovery_email.toLowerCase() === profileEmail) ||
-                (profileGmail && recovery_email.toLowerCase() === profileGmail)
-            ) {
-                showToast('Admin recovery email must be different from your public profile email.', 'error');
-                if (recEmailEl) recEmailEl.focus();
-                return;
-            }
-
-            if (!recovery_question) {
-                showToast('Please enter a security question prompt.', 'error');
-                if (recQuestionEl) recQuestionEl.focus();
-                return;
-            }
-
-            if (recovery_answer !== '' && recovery_answer.length < 3) {
-                showToast('Recovery key / security answer must be at least 3 characters.', 'error');
-                if (recAnswerEl) recAnswerEl.focus();
-                return;
-            }
-
-            if (!current_pin) {
-                showToast('Enter your current PIN to authorize recovery changes.', 'error');
-                if (recPinEl) recPinEl.focus();
-                return;
-            }
-
-            if (saveRecBtn) saveRecBtn.disabled = true;
-
-            try {
-                const res = await fetch(`${CMS_API_BASE}/pin.php`, {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        action: 'update_recovery',
-                        current_pin,
-                        recovery_email,
-                        recovery_question,
-                        recovery_answer
-                    })
-                });
-                if (handleSessionLocked(res)) return;
-
-                const data = await res.json();
-                if (res.ok && data.success) {
-                    showToast(data.message || 'Recovery settings saved!');
-                    if (badge) {
-                        badge.textContent = recovery_email;
-                    }
-                    if (recAnswerEl) recAnswerEl.value = '';
-                    if (recPinEl) recPinEl.value = '';
-                } else {
-                    showToast(data.error || 'Failed to save recovery settings.', 'error');
-                }
-            } catch (err) {
-                console.error(err);
-                showToast('Network error saving recovery settings.', 'error');
-            } finally {
-                if (saveRecBtn) saveRecBtn.disabled = false;
-            }
-        });
-    }
-
     const changePinForm = document.getElementById('change-pin-form');
     if (changePinForm) {
         changePinForm.addEventListener('submit', async (e) => {
@@ -1081,7 +987,6 @@ function bindPinSecurityForms() {
             const confirmInput = document.getElementById('sec-confirm-pin');
             const confirm_pin = confirmInput ? confirmInput.value.trim() : '';
             const saveBtn = document.getElementById('btn-save-pin');
-            const recInput = document.getElementById('sec-recovery-email');
 
             if (!/^\d{4,6}$/.test(new_pin)) {
                 showToast('New PIN must be 4 to 6 numeric digits (0-9).', 'error');
@@ -1116,9 +1021,6 @@ function bindPinSecurityForms() {
                     changePinForm.reset();
                 } else {
                     showToast(data.error || 'Failed to update Admin PIN.', 'error');
-                    if (data.error && data.error.toLowerCase().includes('recovery') && recInput) {
-                        recInput.focus();
-                    }
                 }
             } catch (err) {
                 console.error(err);

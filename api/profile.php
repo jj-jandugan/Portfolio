@@ -49,20 +49,6 @@ switch ($method) {
                 sendError('Name is required');
             }
 
-            // Keep public profile email distinct from private PIN recovery email
-            $authRow = ensureAdminAuthRow($conn);
-            $storedRecEmail = strtolower(trim((string)($authRow['recovery_email'] ?? '')));
-            $cleanProfileEmail = strtolower($email);
-            $cleanGmailUrl = strtolower(trim((string)preg_replace('/^mailto:/i', '', $gmail_url)));
-
-            if (
-                $storedRecEmail !== '' &&
-                !isSameAsProfileEmail($conn, $storedRecEmail) &&
-                ($cleanProfileEmail === $storedRecEmail || ($cleanGmailUrl !== '' && $cleanGmailUrl === $storedRecEmail))
-            ) {
-                sendError('Profile email must be different from your Admin PIN Recovery Email.', 400);
-            }
-
             if (!empty($existing)) {
                 $stmt = $conn->prepare(
                     'UPDATE profile
