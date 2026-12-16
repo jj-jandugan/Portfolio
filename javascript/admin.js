@@ -388,6 +388,20 @@ async function loadProjectsCMS() {
 }
 
 /**
+ * Format stored image URL/Data URI into a compact, readable label for CMS UI
+ */
+function formatImagePathLabel(rawUrl) {
+    const val = String(rawUrl || '').trim();
+    if (!val) return '';
+    if (val.startsWith('data:image/')) {
+        const match = val.match(/^data:image\/([a-zA-Z0-9+.-]+);/i);
+        const ext = match && match[1] ? match[1].toUpperCase().replace('JPEG', 'JPG') : 'IMAGE';
+        return `Uploaded Banner (${ext})`;
+    }
+    return val;
+}
+
+/**
  * Render Projects in CMS List with image thumbnail indicator
  */
 function renderProjectsCMS(projects) {
@@ -403,7 +417,9 @@ function renderProjectsCMS(projects) {
     projects.forEach(project => {
         const id = Number(project.id);
         const title = escapeHtml(project.title);
-        const imageUrl = project.image_url ? escapeHtml(project.image_url) : '';
+        const rawImageUrl = project.image_url ? String(project.image_url) : '';
+        const imageUrl = rawImageUrl ? escapeHtml(rawImageUrl) : '';
+        const imageLabel = rawImageUrl ? escapeHtml(formatImagePathLabel(rawImageUrl)) : '';
 
         let tagsArray = [];
         if (Array.isArray(project.tags_list)) {
@@ -421,9 +437,9 @@ function renderProjectsCMS(projects) {
             <div class="project-cms-header">
                 <div class="project-cms-left">
                     ${thumbHtml}
-                    <div>
+                    <div class="project-cms-info">
                         <div class="project-cms-title">${title}</div>
-                        ${imageUrl ? `<div class="project-cms-meta-path">${imageUrl}</div>` : ''}
+                        ${imageLabel ? `<div class="project-cms-meta-path" title="${imageLabel}">${imageLabel}</div>` : ''}
                         <div class="project-cms-tags">
                             ${tagsArray.map(t => `<span class="project-cms-tag">${escapeHtml(t)}</span>`).join('')}
                         </div>
@@ -562,7 +578,13 @@ function updateImagePreviewPanel(src, labelText, showRemoveOption) {
         status.textContent = labelText || 'Project Banner Preview';
     }
     if (pathCode) {
-        pathCode.textContent = src.startsWith('blob:') ? 'Pending upload -> img/' : src;
+        if (src.startsWith('blob:')) {
+            pathCode.textContent = 'Pending upload';
+        } else if (src.startsWith('data:image/')) {
+            pathCode.textContent = formatImagePathLabel(src);
+        } else {
+            pathCode.textContent = src;
+        }
     }
     if (removeLabel) {
         removeLabel.classList.toggle('is-hidden', !showRemoveOption);
@@ -665,6 +687,7 @@ function toggleProjectForm(show) {
 
 function populateEditProject(project) {
     const existingImg = project.image_url || '';
+    const isInlineDataUri = existingImg.startsWith('data:image/');
 
     document.getElementById('project-id').value = project.id;
     document.getElementById('project-title').value = project.title || '';
@@ -674,8 +697,8 @@ function populateEditProject(project) {
         : (project.tags || '');
     document.getElementById('project-github').value = project.github_url || '';
     document.getElementById('project-demo').value = project.demo_url || '';
-    document.getElementById('project-img').value = existingImg;
-    document.getElementById('project-existing-img').value = existingImg;
+    document.getElementById('project-img').value = isInlineDataUri ? '' : existingImg;
+    document.getElementById('project-existing-img').value = isInlineDataUri ? '' : existingImg;
 
     const fileInput = document.getElementById('project-image-file');
     if (fileInput) fileInput.value = '';

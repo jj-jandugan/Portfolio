@@ -358,8 +358,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['project_form_action']
                 $finalImage = '';
             } elseif ($manualImg !== '') {
                 $finalImage = $manualImg;
-            } else {
+            } elseif ($existingImg !== '') {
                 $finalImage = $existingImg;
+            } else {
+                $curStmt = $conn->prepare('SELECT image_url FROM projects WHERE id = ?');
+                $curStmt->execute([$editId]);
+                $curRow = $curStmt->fetch();
+                $finalImage = (string)($curRow['image_url'] ?? '');
             }
 
             $stmt = $conn->prepare(
@@ -996,10 +1001,6 @@ try {
                         <div class="summary-stat-row">
                             <span class="summary-stat-label">PIN Gate</span>
                             <span class="summary-stat-val">Unlocked</span>
-                        </div>
-                        <div class="summary-stat-row">
-                            <span class="summary-stat-label">Read Source</span>
-                            <span class="summary-stat-val">SQL VIEW</span>
                         </div>
                         <div class="summary-stat-row">
                             <span class="summary-stat-label">Total Projects</span>
