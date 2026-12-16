@@ -4,7 +4,7 @@
  * Reads projects via MySQL VIEW `v_portfolio_projects`
  */
 
-require_once __DIR__ . '/api_helper.php';
+require_once __DIR__ . '/../api_helper.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     sendError('Method not allowed', 405);
