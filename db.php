@@ -60,3 +60,32 @@ if (!function_exists('startAdminSession')) {
         }
     }
 }
+
+if (!function_exists('ensureAdminAuthRow')) {
+    function ensureAdminAuthRow(PDO $conn): array
+    {
+        $stmt = $conn->query('SELECT * FROM admin_auth WHERE id = 1 LIMIT 1');
+        $row  = $stmt->fetch();
+
+        if (!$row) {
+            $defaultPinHash      = password_hash('1234', PASSWORD_DEFAULT);
+            $defaultRecoveryHash = password_hash('SENTINEL-RECOVERY', PASSWORD_DEFAULT);
+
+            $insert = $conn->prepare(
+                'INSERT INTO admin_auth (id, pin_hash, recovery_email, recovery_question, recovery_answer_hash, is_default_pin)
+                 VALUES (1, :pin_hash, :recovery_email, :recovery_question, :recovery_answer_hash, 1)'
+            );
+            $insert->execute([
+                ':pin_hash'             => $defaultPinHash,
+                ':recovery_email'       => 'jjjandugan0622@gmail.com',
+                ':recovery_question'    => 'What is your Admin Recovery Key?',
+                ':recovery_answer_hash' => $defaultRecoveryHash,
+            ]);
+
+            $stmt = $conn->query('SELECT * FROM admin_auth WHERE id = 1 LIMIT 1');
+            $row  = $stmt->fetch();
+        }
+
+        return $row ?: [];
+    }
+}
