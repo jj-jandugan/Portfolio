@@ -209,11 +209,15 @@ function renderSkillsPills(skills) {
 
     container.innerHTML = html;
 
-    // Bind fallback icon listeners cleanly
+    // Bind multi-CDN & empty-SVG fallback icon listeners cleanly
     container.querySelectorAll('img[data-tech-name]').forEach(img => {
-        img.addEventListener('error', () => {
-            handleSkillIconError(img, img.dataset.techName || 'TECH');
-        }, { once: true });
+        if (typeof attachSkillIconFallback === 'function') {
+            attachSkillIconFallback(img, img.dataset.techName || 'TECH');
+        } else {
+            img.addEventListener('error', () => {
+                handleSkillIconError(img, img.dataset.techName || 'TECH');
+            });
+        }
     });
 }
 
@@ -291,8 +295,14 @@ function previewInlineSkill(catIdSafe) {
 
     const val = input.value.trim();
     if (val.length > 0) {
+        preview.dataset.fallbackStage = '0';
         const url = getSkillIconUrl(val);
         preview.onerror = () => handleSkillIconError(preview, val);
+        preview.onload = () => {
+            if (preview.naturalWidth === 0 || preview.naturalHeight === 0) {
+                handleSkillIconError(preview, val);
+            }
+        };
         preview.src = url;
         preview.classList.remove('is-hidden');
     } else {

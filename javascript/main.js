@@ -226,11 +226,15 @@ function renderSkills(skillGroups) {
 
     container.innerHTML = html;
 
-    // Bind fallback icon handler without inline HTML event attributes
+    // Bind multi-CDN & empty-SVG fallback icon handler without inline HTML attributes
     container.querySelectorAll('img[data-tech-name]').forEach(img => {
-        img.addEventListener('error', () => {
-            handleSkillIconError(img, img.dataset.techName || 'TECH');
-        }, { once: true });
+        if (typeof attachSkillIconFallback === 'function') {
+            attachSkillIconFallback(img, img.dataset.techName || 'TECH');
+        } else {
+            img.addEventListener('error', () => {
+                handleSkillIconError(img, img.dataset.techName || 'TECH');
+            });
+        }
     });
 
     // Register newly rendered skill groups & badges for smooth scroll reveal
