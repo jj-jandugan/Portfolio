@@ -82,7 +82,6 @@ if (!isAdminUnlocked($conn)):
                     </svg>
                 </div>
 
-                <span class="section-tag">Access Control</span>
                 <h1 class="pin-gate-title">Admin PIN Required</h1>
                 <p class="pin-gate-subtitle">Enter your 4 to 6 digit numeric PIN to access the portfolio CMS.</p>
 
@@ -388,7 +387,6 @@ try {
                     <section id="sec-profile" class="admin-card">
                         <div class="admin-card-header">
                             <div>
-                                <span class="section-tag">Identity Configuration</span>
                                 <h2>Profile &amp; About Details</h2>
                             </div>
                         </div>
@@ -473,7 +471,6 @@ try {
                     <section id="sec-skills" class="admin-card">
                         <div class="admin-card-header">
                             <div>
-                                <span class="section-tag">Zero Asset Upload // Auto Icon Generation</span>
                                 <h2>Skills &amp; Technology</h2>
                                 <p>Type technology name (e.g. JavaScript, PHP, Python, Docker). Logos fetch automatically from CDN.</p>
                             </div>
@@ -491,7 +488,6 @@ try {
                     <section id="sec-projects" class="admin-card">
                         <div class="admin-card-header">
                             <div>
-                                <span class="section-tag">CRUD Manager // Image Upload</span>
                                 <h2>Portfolio Projects</h2>
                                 <p>Upload project banner images into <code>img/</code>, manage tags, GitHub repos, and demo URLs.</p>
                             </div>
@@ -584,7 +580,6 @@ try {
                     <section id="sec-messages" class="admin-card">
                         <div class="admin-card-header">
                             <div>
-                                <span class="section-tag">Inbound Transmissions</span>
                                 <h2>Contact Messages</h2>
                                 <p>Inquiries received from your public portfolio contact form.</p>
                             </div>
@@ -627,7 +622,6 @@ try {
                     <section id="sec-security" class="admin-card">
                         <div class="admin-card-header">
                             <div>
-                                <span class="section-tag">Access Control</span>
                                 <h2>PIN &amp; Security</h2>
                                 <p>Update your 4&ndash;6 digit numeric Admin PIN used to unlock Sentinel CMS.</p>
                             </div>
