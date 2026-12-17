@@ -1,36 +1,23 @@
-/**
- * Headless Portfolio Frontend Logic
- * Uses pure Vanilla JavaScript to fetch data from the PHP REST API
- * (backed by the v_portfolio_projects MySQL VIEW) and dynamically render the UI.
- */
-
 let scrollRevealObserver = null;
 
 document.addEventListener('DOMContentLoaded', () => {
-    // 1. Initialize matrix binary background
+
     createBinaryBackground();
 
-    // 2. Initialize scroll navigation tracking, smooth anchor scroll & reveal observer
     initScrollSpy();
     initSmoothAnchorScroll();
     initScrollReveal();
 
-    // 3. Fetch and dynamically render portfolio data & SQL VIEW projects
     fetchPortfolioData();
 
-    // 4. Initialize contact form AJAX handler
     initContactForm();
 
-    // Set dynamic year in footer
     const yearEl = document.getElementById('current-year');
     if (yearEl) {
         yearEl.textContent = new Date().getFullYear();
     }
 });
 
-/**
- * Fetch portfolio profile/skills and projects (via api/projects.php SQL VIEW endpoint)
- */
 async function fetchPortfolioData() {
     const apiBase = /\/api(\/|$)/.test(window.location.pathname) ? '.' : 'api';
     try {
@@ -66,7 +53,6 @@ async function fetchPortfolioData() {
             }
         }
 
-        // Fallback to consolidated payload projects list
         renderProjects(portfolioData.projects || []);
     } catch (error) {
         console.error('Error fetching portfolio data from REST API:', error);
@@ -75,9 +61,6 @@ async function fetchPortfolioData() {
     }
 }
 
-/**
- * Render Profile information into the DOM
- */
 function renderProfile(profile) {
     if (!profile) return;
 
@@ -120,7 +103,6 @@ function renderProfile(profile) {
         }
     }
 
-    // Dynamically update hero circular social media buttons
     const gmailValue = (profile.gmail_url && profile.gmail_url.trim() !== '')
         ? profile.gmail_url
         : (profile.email || '');
@@ -131,9 +113,6 @@ function renderProfile(profile) {
     updateHeroSocialButton('hero-social-facebook', profile.facebook_url, false);
 }
 
-/**
- * Normalize external URLs or mailto addresses and bind to hero social buttons
- */
 function normalizeExternalUrl(rawValue) {
     const val = String(rawValue || '').trim();
     if (!val) return '';
@@ -173,10 +152,6 @@ function updateHeroSocialButton(elementId, rawValue, isEmailChannel) {
     }
 }
 
-/**
- * Dynamically render the Skills & Technology section
- * Automatically converts tech string to SkillIcons logo URL
- */
 function renderSkills(skillGroups) {
     const container = document.getElementById('skills-container');
     if (!container) return;
@@ -226,7 +201,6 @@ function renderSkills(skillGroups) {
 
     container.innerHTML = html;
 
-    // Bind multi-CDN & empty-SVG fallback icon handler without inline HTML attributes
     container.querySelectorAll('img[data-tech-name]').forEach(img => {
         if (typeof attachSkillIconFallback === 'function') {
             attachSkillIconFallback(img, img.dataset.techName || 'TECH');
@@ -237,7 +211,6 @@ function renderSkills(skillGroups) {
         }
     });
 
-    // Register newly rendered skill groups & badges for smooth scroll reveal
     registerRevealTargets(
         container.querySelectorAll('.skill-category-group'),
         false
@@ -248,9 +221,6 @@ function renderSkills(skillGroups) {
     );
 }
 
-/**
- * Dynamically render Portfolio Projects from v_portfolio_projects VIEW data
- */
 function renderProjects(projects) {
     const container = document.getElementById('projects-container');
     if (!container) return;
@@ -271,7 +241,6 @@ function renderProjects(projects) {
         const githubUrl = project.github_url ? escapeHtml(project.github_url) : '';
         const demoUrl = project.demo_url ? escapeHtml(project.demo_url) : '';
 
-        // Normalize tags from either tags_list array, tags array, or comma-separated tags string
         let tags = [];
         if (Array.isArray(project.tags_list)) {
             tags = project.tags_list;
@@ -332,7 +301,6 @@ function renderProjects(projects) {
 
     container.innerHTML = html;
 
-    // Attach banner fallback handlers cleanly via DOM listeners
     container.querySelectorAll('img[data-project-title]').forEach(img => {
         img.addEventListener('error', () => {
             const parent = img.parentElement;
@@ -346,16 +314,12 @@ function renderProjects(projects) {
         }, { once: true });
     });
 
-    // Register newly rendered project cards for smooth scroll reveal
     registerRevealTargets(
         container.querySelectorAll('.project-card'),
         true
     );
 }
 
-/**
- * Handle Contact Form submission asynchronously
- */
 function initContactForm() {
     const form = document.getElementById('contact-form');
     const statusBox = document.getElementById('contact-form-status');
@@ -417,9 +381,6 @@ function showStatus(element, message, type) {
     }
 }
 
-/**
- * Scroll navigation spy
- */
 function initScrollSpy() {
     const sections = document.querySelectorAll('section');
     const navLinks = document.querySelectorAll('.header-nav a');
@@ -444,9 +405,6 @@ function initScrollSpy() {
     });
 }
 
-/**
- * Smooth anchor scrolling for internal #section links
- */
 function initSmoothAnchorScroll() {
     document.querySelectorAll('a[href^="#"]').forEach(anchor => {
         anchor.addEventListener('click', (e) => {
@@ -465,9 +423,6 @@ function initSmoothAnchorScroll() {
     });
 }
 
-/**
- * Scroll-reveal entrance animations via IntersectionObserver
- */
 function initScrollReveal() {
     const prefersReducedMotion = window.matchMedia &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -518,9 +473,6 @@ function registerRevealTargets(nodeList, stagger) {
     });
 }
 
-/**
- * Binary Rain background animation
- */
 function createBinaryBackground() {
     const bg = document.getElementById('binary-bg');
     if (!bg) return;
@@ -548,7 +500,6 @@ function createBinaryBackground() {
     }
 }
 
-// Helpers
 function setElementText(id, text) {
     const el = document.getElementById(id);
     if (el) el.textContent = text;

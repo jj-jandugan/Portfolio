@@ -75,7 +75,6 @@ code {
     border-radius: 4px;
 }
 
-/* --- UTILITY CLASSES --- */
 .is-hidden {
     display: none !important;
 }
@@ -109,7 +108,6 @@ code {
     grid-template-columns: repeat(2, 1fr);
 }
 
-/* --- HEADER & NAVIGATION (Public) --- */
 .site-header {
     background-color: rgba(16, 22, 32, 0.9);
     backdrop-filter: blur(12px);
@@ -181,7 +179,6 @@ code {
     color: var(--bg-color) !important;
 }
 
-/* --- CARDS & PANELS --- */
 .panel-card {
     background-color: var(--card-bg-color);
     padding: 30px;
@@ -210,7 +207,6 @@ code {
     border-color: rgba(255, 85, 85, 0.4);
 }
 
-/* --- BUTTONS & INPUTS --- */
 .btn {
     display: inline-flex;
     align-items: center;
@@ -364,7 +360,6 @@ code {
     font-weight: 600;
 }
 
-/* --- TYPOGRAPHY & TAGS --- */
 .section-tag {
     font-family: var(--mono-font);
     font-size: 0.78rem;
@@ -404,7 +399,6 @@ code {
     }
 }
 
-/* --- HERO SECTION --- */
 #home {
     position: relative;
     overflow: hidden;
@@ -550,7 +544,6 @@ code {
     pointer-events: none;
 }
 
-/* --- SCROLL-REVEAL ENTRANCE ANIMATIONS --- */
 .reveal-on-scroll {
     opacity: 0;
     transform: translateY(26px);
@@ -599,7 +592,6 @@ code {
     }
 }
 
-/* --- ABOUT SECTION --- */
 #about .panel-card {
     position: relative;
     overflow: hidden;
@@ -615,7 +607,6 @@ code {
     background: var(--accent-green);
 }
 
-/* --- PUBLIC SKILLS SECTION --- */
 .skill-category-group {
     margin-bottom: 36px;
 }
@@ -682,7 +673,6 @@ code {
     text-overflow: ellipsis;
 }
 
-/* --- PUBLIC PROJECTS SECTION --- */
 .project-card {
     display: flex;
     flex-direction: column;
@@ -777,7 +767,6 @@ code {
     margin-top: auto;
 }
 
-/* --- CONTACT SECTION --- */
 .contact-info-list {
     list-style: none;
     margin: 20px 0;
@@ -828,7 +817,6 @@ code {
     color: var(--danger);
 }
 
-/* --- FOOTER --- */
 .site-footer {
     border-top: var(--panel-border);
     padding: 60px 0 30px;
@@ -874,10 +862,6 @@ code {
     color: var(--text-muted);
 }
 
-/* =======================================================
-   ADMIN CMS DASHBOARD
-   Dark Sidebar, Header & Outer Layout + Muted Slate-Blue Editing Area
-   ======================================================= */
 .admin-body {
     background-color: #0d1216;
     background-image: none;
@@ -891,7 +875,6 @@ code {
     width: 100%;
 }
 
-/* Dark Collapsible Sidebar & Mini Icon Rail */
 .admin-sidebar {
     width: 250px;
     min-width: 250px;
@@ -1057,7 +1040,6 @@ code {
     white-space: nowrap;
 }
 
-/* Collapsed Sidebar State -> Narrow Mini Icon Rail */
 .admin-layout.sidebar-collapsed .admin-sidebar {
     width: 72px;
     min-width: 72px;
@@ -1147,7 +1129,6 @@ code {
     justify-content: center;
 }
 
-/* Dark Outer Workspace & Header */
 .admin-main {
     flex: 1;
     min-width: 0;
@@ -1171,7 +1152,6 @@ code {
     align-items: flex-start;
     gap: 16px;
 }
-
 
 .sidebar-toggle-glyph {
     display: inline-block;
@@ -1212,7 +1192,6 @@ code {
     box-shadow: 0 0 6px #3fe0a5;
 }
 
-/* Two-Column Workspace Grid */
 .admin-content-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 280px;
@@ -1220,10 +1199,6 @@ code {
     align-items: start;
 }
 
-/* =======================================================
-   SOFT MUTED SLATE-BLUE / SAGE MEDIUM-ELEVATED THEME
-   STRICTLY FOR EDITING AREA (.admin-editing-area)
-   ======================================================= */
 .admin-editing-area {
     --edit-card-top: #212a38;
     --edit-card-bottom: #1e2633;
@@ -1289,7 +1264,6 @@ code {
     margin-bottom: 10px;
 }
 
-/* Muted Slate-Blue Editor Cards */
 .admin-editing-area .admin-card {
     background-color: var(--edit-surface);
     background-image: linear-gradient(180deg, var(--edit-card-top) 0%, var(--edit-card-bottom) 100%);
@@ -1331,7 +1305,6 @@ code {
     margin-bottom: 20px;
 }
 
-/* Recessed Slate Inputs, Textareas, Selects, File Uploads & Tables */
 .admin-editing-area .input-label {
     color: var(--edit-label);
     font-size: 0.74rem;
@@ -1425,7 +1398,6 @@ code {
     background-color: var(--edit-hover);
 }
 
-/* Buttons inside Editing Area */
 .admin-editing-area .btn {
     border-color: var(--edit-neon-border);
     color: var(--edit-neon);
@@ -1491,7 +1463,6 @@ code {
     padding: 12px;
 }
 
-/* Skills Pills & Inline Add */
 .skills-category-block {
     margin-bottom: 24px;
     padding-bottom: 18px;
@@ -1630,7 +1601,6 @@ code {
     width: 140px;
 }
 
-/* Focus Mode Project Form & Image Upload Preview */
 .project-form-focus-box {
     background: var(--edit-subtle);
     border: 1px solid var(--edit-input-border);
@@ -1710,7 +1680,6 @@ code {
     cursor: pointer;
 }
 
-/* Project Editing Cards */
 .project-cms-card {
     background: var(--edit-input-bg);
     border: 1px solid var(--edit-input-border);
@@ -1827,7 +1796,6 @@ code {
     flex-shrink: 0;
 }
 
-/* Contact Message Cards */
 .messages-cms-list {
     display: flex;
     flex-direction: column;
@@ -1885,9 +1853,6 @@ code {
     border-radius: 9px;
 }
 
-/* =======================================================
-   DARK OUTER RIGHT SUMMARY RAIL (.admin-side-panel)
-   ======================================================= */
 .admin-side-panel {
     display: flex;
     flex-direction: column;
@@ -1995,9 +1960,6 @@ code {
     font-size: 0.82rem;
 }
 
-/* =======================================================
-   ADMIN PIN GATE (UNLOCK & FORGOT-PIN RESET) + SECURITY UI
-   ======================================================= */
 .pin-gate-body {
     background-color: #0d1216;
     background-image:
@@ -2203,7 +2165,6 @@ code {
     margin-top: 6px;
 }
 
-/* Topbar Lock Button & In-Dashboard PIN Security Section */
 .topbar-lock-btn {
     display: inline-flex;
     align-items: center;
@@ -2262,7 +2223,6 @@ code {
     margin-top: auto;
 }
 
-/* Toast Container */
 .toast-container {
     position: fixed;
     bottom: 24px;
@@ -2320,7 +2280,6 @@ code {
     }
 }
 
-/* Responsive adjustments */
 @media (max-width: 1100px) {
     .admin-content-grid {
         grid-template-columns: 1fr;
@@ -2339,7 +2298,6 @@ code {
         max-width: 220px;
         padding: 20px 12px;
     }
-
 
     .admin-layout.sidebar-collapsed .admin-sidebar {
         width: 68px;

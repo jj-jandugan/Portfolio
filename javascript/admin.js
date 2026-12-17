@@ -1,27 +1,19 @@
-/**
- * Admin CMS Interactivity & REST API CRUD Handler
- * Sentinel UI Theme with Multipart Image Upload and SkillIcons CDN
- */
-
 let cmsProjectsCache = new Map();
 let previewObjectUrl = null;
 const CMS_API_BASE = /\/api(\/|$)/.test(window.location.pathname) ? '.' : 'api';
 
 document.addEventListener('DOMContentLoaded', () => {
-    // Clean cache-busting ?t= param after PIN unlock redirect
+
     if (window.history && window.history.replaceState && window.location.search.includes('t=')) {
         const cleanUrl = window.location.pathname + window.location.hash;
         window.history.replaceState(null, '', cleanUrl);
     }
 
-    // 1. Initialize Collapsible Sidebar (> Toggle)
     initSidebarToggle();
 
-    // 2. Load CMS Data from REST API
     loadSkillsCMS();
     loadProjectsCMS();
 
-    // 3. Bind Event Delegation & Forms
     bindSkillsDelegation();
     bindProjectsDelegation();
     bindProfileForm();
@@ -31,9 +23,6 @@ document.addEventListener('DOMContentLoaded', () => {
     bindLockButtons();
 });
 
-/**
- * Collapsible Sidebar -> Mini Icon Rail with Dynamic (< / >) Toggle Arrow
- */
 function initSidebarToggle() {
     const layout = document.getElementById('admin-layout');
     const sidebar = document.getElementById('admin-sidebar');
@@ -85,9 +74,6 @@ function initSidebarToggle() {
     });
 }
 
-/**
- * Load Skills from REST API into Category Pill Rows
- */
 async function loadSkillsCMS() {
     const container = document.getElementById('cms-skills-container');
     if (!container) return;
@@ -108,9 +94,6 @@ async function loadSkillsCMS() {
     }
 }
 
-/**
- * Render skills as horizontal pill rows per category without inline event handlers
- */
 function renderSkillsPills(skills) {
     const container = document.getElementById('cms-skills-container');
     if (!container) return;
@@ -209,7 +192,6 @@ function renderSkillsPills(skills) {
 
     container.innerHTML = html;
 
-    // Bind multi-CDN & empty-SVG fallback icon listeners cleanly
     container.querySelectorAll('img[data-tech-name]').forEach(img => {
         if (typeof attachSkillIconFallback === 'function') {
             attachSkillIconFallback(img, img.dataset.techName || 'TECH');
@@ -221,9 +203,6 @@ function renderSkillsPills(skills) {
     });
 }
 
-/**
- * Delegated event handling for Skills section
- */
 function bindSkillsDelegation() {
     const container = document.getElementById('cms-skills-container');
     if (!container) return;
@@ -329,7 +308,6 @@ async function submitInlineSkill(catIdSafe, category) {
         });
         if (handleSessionLocked(res)) return;
 
-
         const data = await res.json();
         if (res.ok && data.success) {
             showToast(`Skill '${name}' inserted successfully!`);
@@ -356,7 +334,6 @@ async function deleteSkill(id, name) {
         });
         if (handleSessionLocked(res)) return;
 
-
         const data = await res.json();
         if (res.ok && data.success) {
             showToast(`Deleted '${name}'`);
@@ -370,9 +347,6 @@ async function deleteSkill(id, name) {
     }
 }
 
-/**
- * Load Projects into CMS (via api/projects.php reading v_portfolio_projects)
- */
 async function loadProjectsCMS() {
     const listEl = document.getElementById('cms-projects-list');
     if (!listEl) return;
@@ -405,9 +379,6 @@ async function loadProjectsCMS() {
     }
 }
 
-/**
- * Format stored image URL/Data URI/Stream Endpoint into a compact, readable label for CMS UI
- */
 function formatImagePathLabel(rawUrl) {
     const val = String(rawUrl || '').trim();
     if (!val) return '';
@@ -422,9 +393,6 @@ function formatImagePathLabel(rawUrl) {
     return val;
 }
 
-/**
- * Render Projects in CMS List with image thumbnail indicator
- */
 function renderProjectsCMS(projects) {
     const listEl = document.getElementById('cms-projects-list');
     if (!listEl) return;
@@ -487,7 +455,6 @@ function renderProjectsCMS(projects) {
 
     listEl.innerHTML = html;
 
-    // Fallback placeholder if stored path doesn't resolve to a file on disk
     listEl.querySelectorAll('img[data-cms-thumb]').forEach(img => {
         img.addEventListener('error', () => {
             const placeholder = document.createElement('div');
@@ -498,9 +465,6 @@ function renderProjectsCMS(projects) {
     });
 }
 
-/**
- * Delegated click handlers for Edit / Delete project buttons
- */
 function bindProjectsDelegation() {
     const listEl = document.getElementById('cms-projects-list');
     if (!listEl) return;
@@ -521,9 +485,6 @@ function bindProjectsDelegation() {
     });
 }
 
-/**
- * Client-side validation & instant thumbnail preview for <input type="file" name="project_image">
- */
 function initImageUploadPreview() {
     const fileInput = document.getElementById('project-image-file');
     const removeCheckbox = document.getElementById('project-remove-img');
@@ -533,7 +494,7 @@ function initImageUploadPreview() {
     fileInput.addEventListener('change', () => {
         const file = fileInput.files && fileInput.files[0];
         if (!file) {
-            // Revert to existing image preview if editing
+
             const existingPath = document.getElementById('project-existing-img').value.trim();
             updateImagePreviewPanel(existingPath, existingPath ? 'Current stored image (kept on save)' : '', Boolean(existingPath));
             return;
@@ -612,10 +573,6 @@ function updateImagePreviewPanel(src, labelText, showRemoveOption) {
     }
 }
 
-/**
- * Compress large raster images in the browser before upload so multipart POST bodies
- * stay small and fast under Vercel's 4.5 MB serverless request limit
- */
 async function optimizeImageFileForUpload(file) {
     if (!file || file.type === 'image/gif' || file.size < 450 * 1024) {
         return file;
@@ -674,9 +631,6 @@ async function optimizeImageFileForUpload(file) {
     });
 }
 
-/**
- * Handle Add/Update Project Form via multipart/form-data (FormData)
- */
 function bindProjectForm() {
     const form = document.getElementById('project-form');
     if (!form) return;
@@ -707,15 +661,13 @@ function bindProjectForm() {
                 const optimized = await optimizeImageFileForUpload(fileInput.files[0]);
                 formData.set('project_image', optimized, optimized.name);
             }
-            // Send POST with multipart/form-data so PHP populates $_POST and $_FILES['project_image']
+
             const res = await fetch(`${CMS_API_BASE}/projects.php`, {
                 method: 'POST',
                 credentials: 'same-origin',
                 body: formData
             });
             if (handleSessionLocked(res)) return;
-
-
 
             const data = await res.json();
             if (res.ok && data.success) {
@@ -751,9 +703,6 @@ function bindProjectForm() {
     }
 }
 
-/**
- * Focus Mode toggle: hides #cms-projects-list while form is open
- */
 function toggleProjectForm(show) {
     const wrapper = document.getElementById('project-form-wrapper');
     const toggleBtn = document.getElementById('btn-add-project-toggle');
@@ -831,9 +780,6 @@ function resetProjectForm() {
     document.getElementById('project-submit-btn').textContent = 'Execute: Insert Project';
 }
 
-/**
- * Delete Project via REST API
- */
 async function deleteProject(id, title) {
     if (!confirm(`Confirm deletion of project '${title}'?`)) {
         return;
@@ -845,7 +791,6 @@ async function deleteProject(id, title) {
             credentials: 'same-origin'
         });
         if (handleSessionLocked(res)) return;
-
 
         const data = await res.json();
         if (res.ok && data.success) {
@@ -860,9 +805,6 @@ async function deleteProject(id, title) {
     }
 }
 
-/**
- * Profile Save Handler
- */
 function bindProfileForm() {
     const profileForm = document.getElementById('profile-form');
     if (!profileForm) return;
@@ -898,7 +840,6 @@ function bindProfileForm() {
             });
             if (handleSessionLocked(res)) return;
 
-
             const data = await res.json();
             if (res.ok && data.success) {
                 showToast('Profile configuration saved successfully!');
@@ -914,9 +855,6 @@ function bindProfileForm() {
     });
 }
 
-/**
- * Handle HTTP 401 when Admin PIN session expires or is locked in another tab
- */
 function handleSessionLocked(response) {
     if (response && response.status === 401) {
         showToast('Session locked. Redirecting to PIN gate...', 'error');
@@ -928,9 +866,6 @@ function handleSessionLocked(response) {
     return false;
 }
 
-/**
- * Bind Lock CMS triggers (Sidebar footer & Topbar)
- */
 function bindLockButtons() {
     document.querySelectorAll('[data-lock-cms]').forEach(link => {
         link.addEventListener('click', async (e) => {
@@ -950,9 +885,6 @@ function bindLockButtons() {
     });
 }
 
-/**
- * Bind In-Dashboard Change PIN Form
- */
 function bindPinSecurityForms() {
     document.querySelectorAll('input[data-numeric-pin]').forEach(input => {
         const maxDigits = Number(input.dataset.pinMax) || 8;
@@ -1037,9 +969,6 @@ function updateStat(id, val) {
     if (el) el.textContent = val;
 }
 
-/**
- * Toast Notification Utility
- */
 function showToast(message, type = 'success') {
     let container = document.getElementById('toast-container');
     if (!container) {

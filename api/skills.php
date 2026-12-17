@@ -1,8 +1,4 @@
 <?php
-/**
- * Skills & Technology REST API Endpoint (PDO: Supabase PostgreSQL & MySQL)
- */
-
 require_once __DIR__ . '/api_helper.php';
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');

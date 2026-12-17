@@ -1,17 +1,4 @@
 <?php
-/**
- * Projects REST API Endpoint (Postman-Accessible, PDO: Supabase PostgreSQL & MySQL)
- *
- * - GET    /api/projects.php                  -> List all projects from v_portfolio_projects VIEW
- * - GET    /api/projects.php?id=1             -> Get single project from v_portfolio_projects VIEW
- * - GET    /api/projects.php?tag=PHP          -> Filter projects by tag via v_portfolio_projects VIEW
- * - GET    /api/projects.php?search=Clearance -> Search projects via v_portfolio_projects VIEW
- * - GET    /api/projects.php?has_demo=1       -> Filter projects with live demo via v_portfolio_projects VIEW
- * - POST   /api/projects.php                  -> Create (or multipart update) project
- * - PUT    /api/projects.php                  -> Update existing project
- * - DELETE /api/projects.php?id=1             -> Delete project
- */
-
 require_once __DIR__ . '/api_helper.php';
 
 ensureProjectsViewExists($conn);
@@ -40,9 +27,6 @@ define(
      COALESCE(demo_url, '') AS demo_url"
 );
 
-/**
- * Fetch a single project from the SQL VIEW v_portfolio_projects (with base-table fallback)
- */
 function fetchProjectFromView(PDO $conn, int $id): ?array {
     try {
         $stmt = $conn->prepare('SELECT ' . PROJECT_LIGHTWEIGHT_COLS . ' FROM v_portfolio_projects WHERE id = ?');
@@ -58,16 +42,10 @@ function fetchProjectFromView(PDO $conn, int $id): ?array {
     return $row ? formatProjectRow($row) : null;
 }
 
-/**
- * Check if a candidate image_url string is just a reference to our own streaming endpoint
- */
 function isSelfStreamImageRef(string $val): bool {
     return strpos($val, 'project_image.php') !== false;
 }
 
-/**
- * Update an existing project record (supports multipart upload and JSON PUT)
- */
 function performProjectUpdate(PDO $conn, int $id, array $data, array $upload): void {
     $chk = $conn->prepare('SELECT * FROM projects WHERE id = ?');
     $chk->execute([$id]);
@@ -127,7 +105,7 @@ function performProjectUpdate(PDO $conn, int $id, array $data, array $upload): v
 switch ($method) {
     case 'GET':
         try {
-            // Single project lookup by ?id=
+
             $id = isset($_GET['id']) && $_GET['id'] !== '' ? (int)$_GET['id'] : null;
             if ($id !== null) {
                 if ($id <= 0) {
@@ -143,7 +121,6 @@ switch ($method) {
                 }
             }
 
-            // Dynamic filtering on SQL VIEW v_portfolio_projects (PostgreSQL & MySQL ANSI SQL)
             $conditions = [];
             $params = [];
 
@@ -188,7 +165,7 @@ switch ($method) {
                     $rows = $stmt ? $stmt->fetchAll() : [];
                 }
             } catch (PDOException $viewErr) {
-                // Self-heal view and fall back to projects base table if view was missing
+
                 ensureProjectsViewExists($conn, true);
                 $fallbackConditions = array_map(static function ($cond) {
                     return str_replace('has_live_demo = ?', "(CASE WHEN demo_url IS NOT NULL AND TRIM(demo_url) <> '' THEN 1 ELSE 0 END) = ?", $cond);
@@ -229,7 +206,6 @@ switch ($method) {
             sendError($upload['error'], 400);
         }
 
-        // Multipart update when id > 0 or _method=PUT
         $overrideMethod = strtoupper(trim((string)($data['_method'] ?? '')));
         $editId = isset($data['id']) && (int)$data['id'] > 0
             ? (int)$data['id']

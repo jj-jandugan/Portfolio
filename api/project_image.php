@@ -1,10 +1,4 @@
 <?php
-/**
- * Binary Project Banner Image Streamer (PDO: Supabase PostgreSQL & MySQL)
- * Decodes stored data:image/...;base64,... banners and streams them with proper
- * image MIME headers & browser/CDN caching so JSON API responses remain tiny.
- */
-
 require_once __DIR__ . '/../db.php';
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
@@ -55,7 +49,6 @@ if (preg_match('/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s', $rawImage, $mat
     exit();
 }
 
-// If image_url is a regular file path or external URL, redirect cleanly
 if (preg_match('/^https?:\/\//i', $rawImage)) {
     header('Location: ' . $rawImage, true, 302);
     exit();

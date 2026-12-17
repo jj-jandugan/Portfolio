@@ -1,9 +1,3 @@
-/**
- * Multi-CDN Technology Icon Resolver (SkillIcons + Devicon + SimpleIcons + Monogram SVG Fallback)
- * Automatically resolves official logos for technologies missing from SkillIcons (such as XAMPP and Canva)
- * and detects empty 0x0 SVG responses so no skill pill ever displays a blank icon space.
- */
-
 const TECH_ICON_MAP = {
     'c++': 'cpp',
     'cpp': 'cpp',
@@ -130,7 +124,6 @@ const TECH_ICON_MAP = {
     'sql normalization': 'mysql'
 };
 
-// Complete set of valid SkillIcons slugs (prevents hitting skillicons.dev for unsupported slugs that return blank 0x0 SVGs)
 const SKILLICONS_SUPPORTED = new Set([
     'ableton', 'activitypub', 'actix', 'adonis', 'ae', 'ai', 'aiscript', 'alpinejs', 'anaconda',
     'androidstudio', 'angular', 'ansible', 'apollo', 'apple', 'appwrite', 'arch', 'arduino',
@@ -161,7 +154,6 @@ const SKILLICONS_SUPPORTED = new Set([
     'windows', 'wordpress', 'workers', 'xd', 'yarn', 'yew', 'zig'
 ]);
 
-// Official multi-color Devicon SVG paths (jsDelivr CDN) for tools not in SkillIcons
 const DEVICON_MAP = {
     'canva': 'canva/canva-original',
     'composer': 'composer/composer-original',
@@ -195,7 +187,6 @@ const DEVICON_MAP = {
     'alpine.js': 'alpinejs/alpinejs-original'
 };
 
-// SimpleIcons slug + vibrant brand hex colors for dark-theme visibility (covers XAMPP & popular tools)
 const SIMPLEICONS_BRAND_MAP = {
     'xampp': 'xampp/FB7A24',
     'phpmyadmin': 'phpmyadmin/6C78AF',
@@ -263,7 +254,6 @@ function getSkillIconUrl(name, customIcon = '') {
     const rawClean = String(name || '').trim().toLowerCase();
     const compactSlug = rawClean.replace(/[^a-z0-9]/g, '');
 
-    // 1. Check explicit Devicon overrides first (e.g. Canva, Composer)
     if (DEVICON_MAP[rawClean]) {
         return `https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/${DEVICON_MAP[rawClean]}.svg`;
     }
@@ -271,7 +261,6 @@ function getSkillIconUrl(name, customIcon = '') {
         return `https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/${DEVICON_MAP[compactSlug]}.svg`;
     }
 
-    // 2. Check explicit SimpleIcons brand overrides (e.g. XAMPP, phpMyAdmin, Laragon)
     if (SIMPLEICONS_BRAND_MAP[rawClean]) {
         return `https://cdn.simpleicons.org/${SIMPLEICONS_BRAND_MAP[rawClean]}`;
     }
@@ -279,13 +268,11 @@ function getSkillIconUrl(name, customIcon = '') {
         return `https://cdn.simpleicons.org/${SIMPLEICONS_BRAND_MAP[compactSlug]}`;
     }
 
-    // 3. Check official SkillIcons supported set
     const skillIconSlug = getSkillIconName(name);
     if (SKILLICONS_SUPPORTED.has(skillIconSlug)) {
         return `https://skillicons.dev/icons?i=${encodeURIComponent(skillIconSlug)}&theme=dark`;
     }
 
-    // 4. For any other technology not in SkillIcons, try Devicon then SimpleIcons via fallback chain
     if (compactSlug) {
         return `https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/${encodeURIComponent(compactSlug)}/${encodeURIComponent(compactSlug)}-original.svg`;
     }
@@ -307,10 +294,6 @@ function buildMonogramDataUri(techName) {
     return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
 
-/**
- * Multi-stage fallback handler when a CDN icon fails or returns an empty 0x0 SVG:
- * Devicon -> SimpleIcons -> Neon-Green Monogram SVG
- */
 function handleSkillIconError(imgElement, techName) {
     if (!imgElement) return;
 
@@ -330,9 +313,6 @@ function handleSkillIconError(imgElement, techName) {
     imgElement.src = buildMonogramDataUri(techName);
 }
 
-/**
- * Bind both network-error and empty-0x0-SVG detection on an <img> element
- */
 function attachSkillIconFallback(imgElement, techName) {
     if (!imgElement) return;
     imgElement.dataset.fallbackStage = '0';

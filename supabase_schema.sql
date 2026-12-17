@@ -1,8 +1,3 @@
--- ============================================================================
--- Supabase PostgreSQL Schema & Public Read View (Vercel + Supabase Deployment)
--- Run in Supabase SQL Editor if creating or updating tables manually
--- ============================================================================
-
 CREATE TABLE IF NOT EXISTS profile (
     id SERIAL PRIMARY KEY,
     name VARCHAR(100) NOT NULL,

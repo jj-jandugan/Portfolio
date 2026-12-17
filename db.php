@@ -1,11 +1,6 @@
 <?php
-/**
- * Database Connection (Supabase PostgreSQL via PDO on Vercel + Local MySQL Fallback)
- * & Portfolio / Admin PIN Auth Helpers
- */
-
 if (!defined('PROJECT_UPLOAD_MAX_BYTES')) {
-    define('PROJECT_UPLOAD_MAX_BYTES', 5 * 1024 * 1024); // 5 MB max upload size
+    define('PROJECT_UPLOAD_MAX_BYTES', 5 * 1024 * 1024);
 }
 
 if (!defined('ADMIN_DEFAULT_PIN')) {
@@ -21,7 +16,6 @@ if (!defined('ADMIN_AUTH_COOKIE_NAME')) {
     define('ADMIN_AUTH_COOKIE_NAME', 'sentinel_admin_auth');
 }
 
-// Read Supabase / Vercel Postgres connection URL
 $postgresUrl = getenv('POSTGRES_URL')
     ?: ($_ENV['POSTGRES_URL'] ?? '')
     ?: getenv('DATABASE_URL')
@@ -53,10 +47,10 @@ try {
         $conn = new PDO($dsn, $user, $pass, [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_EMULATE_PREPARES   => true, // Required for Supabase Transaction Pooler (port 6543)
+            PDO::ATTR_EMULATE_PREPARES   => true,
         ]);
     } else {
-        // Local XAMPP / MariaDB fallback when running on localhost
+
         $conn = new PDO(
             'mysql:host=127.0.0.1;dbname=portfolio_db;charset=utf8mb4',
             'root',
@@ -69,7 +63,6 @@ try {
         );
     }
 
-    // Alias $pdo in case any endpoint references $pdo instead of $conn
     $pdo = $conn;
 } catch (PDOException $e) {
     error_log('Database connection failed: ' . $e->getMessage());
@@ -124,7 +117,7 @@ if (!function_exists('ensureProjectsViewExists')) {
                 $conn->query('SELECT id FROM v_portfolio_projects LIMIT 1');
                 return;
             } catch (PDOException $e) {
-                // View might not exist yet; attempt to create it
+
             }
         }
 
@@ -248,7 +241,6 @@ if (!function_exists('handleProjectImageUpload')) {
             }
         }
 
-        // Serverless fallback (Vercel read-only filesystem): store base64 Data URI in PostgreSQL TEXT column
         $connToUse = $dbConn ?? ($GLOBALS['conn'] ?? null);
         if ($connToUse instanceof PDO && getDbDriver($connToUse) === 'pgsql') {
             try {
@@ -271,7 +263,6 @@ if (!function_exists('handleProjectImageUpload')) {
             return ['uploaded' => false, 'path' => null, 'error' => 'Failed to read uploaded image bytes.'];
         }
 
-        // Optimize large images via GD when available to keep database storage fast and compact
         $finalMime = $detectedMime;
         $finalBytes = $rawBytes;
         if (
@@ -337,8 +328,6 @@ if (!function_exists('formatProjectRow')) {
             return $t !== '';
         }));
 
-        // Stream inline base64 images via project_image.php endpoint so JSON API payloads
-        // stay lightweight (~3 KB) and never exceed Vercel's 4.5 MB serverless response limit
         $rawImageUrl = (string)($row['image_url'] ?? '');
         if ($id > 0 && strncmp($rawImageUrl, 'data:image/', 11) === 0) {
             $verHash = substr(md5($rawImageUrl), 0, 10);
@@ -365,12 +354,6 @@ if (!function_exists('formatProjectRow')) {
         ];
     }
 }
-
-/**
- * ============================================================================
- * Admin PIN Session, Stateless Vercel Cookie & Recovery Email Helpers (PDO)
- * ============================================================================
- */
 
 if (!function_exists('isVercelEnvironment')) {
     function isVercelEnvironment(): bool {
@@ -400,8 +383,7 @@ if (!function_exists('isDefaultPinValue')) {
 
 if (!function_exists('startAdminSession')) {
     function startAdminSession(): void {
-        // On Vercel Serverless, file sessions in /tmp do not persist across Lambda instances
-        // and PHP's PHPSESSID Set-Cookie header can overwrite custom Set-Cookie headers in vercel-php.
+
         if (isVercelEnvironment()) {
             if (!isset($_SESSION) || !is_array($_SESSION)) {
                 $_SESSION = [];
@@ -489,7 +471,7 @@ if (!function_exists('ensureAdminAuthRow')) {
             $stmt = $conn->query('SELECT * FROM admin_auth WHERE id = 1 LIMIT 1');
             $row  = $stmt ? $stmt->fetch() : false;
         } elseif (is_array($row)) {
-            // Self-heal if row id=1 has is_default_pin=1/true in Supabase but pin_hash was seeded as plain text, empty, or placeholder
+
             $storedHash = trim((string)($row['pin_hash'] ?? ''));
             if (isDefaultPinValue($row['is_default_pin'] ?? 0) && !password_verify(ADMIN_DEFAULT_PIN, $storedHash)) {
                 $healedHash = password_hash(ADMIN_DEFAULT_PIN, PASSWORD_DEFAULT);
@@ -502,7 +484,6 @@ if (!function_exists('ensureAdminAuthRow')) {
                 }
             }
 
-            // Self-heal recovery_answer_hash if empty or plain text instead of bcrypt
             $storedAnsHash = trim((string)($row['recovery_answer_hash'] ?? ''));
             if ($storedAnsHash === '' || (strpos($storedAnsHash, '$2') !== 0 && strpos($storedAnsHash, '$argon') !== 0)) {
                 $rawSecret = $storedAnsHash !== '' ? strtolower($storedAnsHash) : strtolower(ADMIN_MASTER_RECOVERY_KEY);
@@ -671,7 +652,6 @@ if (!function_exists('verifyAdminPin')) {
             return true;
         }
 
-        // If pin_hash was manually edited as plain text in Supabase Table Editor, verify & upgrade to bcrypt
         if (strpos($storedHash, '$2') !== 0 && strpos($storedHash, '$argon') !== 0 && hash_equals($storedHash, $pin)) {
             $upgraded = password_hash($pin, PASSWORD_DEFAULT);
             try {
@@ -696,7 +676,6 @@ if (!function_exists('updateAdminPin')) {
         $auth = ensureAdminAuthRow($conn);
         $newHash = password_hash($newPin, PASSWORD_DEFAULT);
 
-        // Support both BOOLEAN and SMALLINT/TINYINT column types for is_default_pin in Postgres/MySQL
         $isBoolCol = is_bool($auth['is_default_pin'] ?? null);
         $sql = $isBoolCol
             ? 'UPDATE admin_auth SET pin_hash = :pin_hash, is_default_pin = FALSE WHERE id = 1'
@@ -867,8 +846,6 @@ if (!function_exists('verifyPinRecovery')) {
             return ['ok' => true, 'is_auth_failure' => false, 'error' => null];
         }
 
-        // First-time recovery before a distinct recovery_email was saved:
-        // still strictly requires a valid Recovery Key / Security Answer to prove ownership!
         if (!$answerValid) {
             return [
                 'ok'              => false,

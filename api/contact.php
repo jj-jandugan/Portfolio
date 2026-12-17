@@ -1,8 +1,4 @@
 <?php
-/**
- * Public Contact Form Transmission Endpoint (PDO: Supabase PostgreSQL & MySQL)
- */
-
 require_once __DIR__ . '/api_helper.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {

@@ -1,9 +1,4 @@
 <?php
-/**
- * Consolidated Public Portfolio API Endpoint (PDO: Supabase PostgreSQL & MySQL)
- * Reads projects via SQL VIEW `v_portfolio_projects`
- */
-
 require_once __DIR__ . '/api_helper.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
@@ -13,11 +8,10 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
 ensureProjectsViewExists($conn);
 
 try {
-    // 1. Fetch Profile
+
     $profileStmt = $conn->query('SELECT * FROM profile WHERE id = 1 LIMIT 1');
     $profile = ($profileStmt ? $profileStmt->fetch() : null) ?: null;
 
-    // 2. Fetch Skills grouped by Category
     $skillsStmt = $conn->query('SELECT * FROM skills ORDER BY sort_order ASC, id ASC');
     $skillRows = $skillsStmt ? $skillsStmt->fetchAll() : [];
     $skillsGrouped = [];
@@ -44,7 +38,6 @@ try {
         ];
     }
 
-    // 3. Fetch Projects from SQL VIEW v_portfolio_projects (lightweight image ref avoids multi-MB JSON payloads)
     $projectRows = [];
     try {
         $projectsStmt = $conn->query(
@@ -92,7 +85,6 @@ try {
         ];
     }
 
-    // 4. Fetch Experiences (graceful empty fallback if table is optional)
     $experiences = [];
     try {
         $expStmt = $conn->query('SELECT * FROM experiences ORDER BY sort_order ASC, id DESC');

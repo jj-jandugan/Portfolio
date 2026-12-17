@@ -1,8 +1,4 @@
 <?php
-/**
- * REST API Helper Functions (Headers & JSON I/O)
- */
-
 if (!defined('IS_API_REQUEST')) {
     define('IS_API_REQUEST', true);
 }
@@ -27,10 +23,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 require_once __DIR__ . '/../db.php';
 
-/**
- * Parse incoming request payload from JSON body, multipart/form-data ($_POST),
- * or URL-encoded body (for PUT/DELETE requests in Postman).
- */
 function getJsonInput(): array {
     if (!empty($_POST)) {
         return $_POST;
@@ -56,9 +48,6 @@ function getJsonInput(): array {
     return [];
 }
 
-/**
- * Send JSON HTTP response and terminate execution
- */
 function sendJson(array $data, int $statusCode = 200): void {
     if (!headers_sent()) {
         http_response_code($statusCode);
@@ -88,10 +77,6 @@ function sendSuccess(string $message = 'Success', $data = null, int $statusCode 
     sendJson($response, $statusCode);
 }
 
-/**
- * Guard Admin CMS mutation endpoints (POST / PUT / DELETE) with PHP Session PIN Auth
- * (Also accepts optional X-Admin-Pin header or admin_pin payload field for Postman)
- */
 function requireAdminPinAuth(PDO $conn, ?array $payload = null): void {
     if (isAdminUnlocked($conn)) {
         return;

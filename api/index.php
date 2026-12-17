@@ -1,5 +1,4 @@
 <?php
-// Optional direct JSON format query support (e.g. index.php?format=json)
 if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
     require __DIR__ . '/projects.php';
     exit();
@@ -15,7 +14,7 @@ if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90' fill='%2300ff99'>></text></svg>">
 </head>
 <body>
-    <!-- Site Navigation Header -->
+
     <header class="site-header">
         <div class="container header-container">
             <div class="site-logo">
@@ -33,7 +32,6 @@ if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
         </div>
     </header>
 
-    <!-- Hero Section -->
     <section id="home" class="section">
         <div class="binary-bg" id="binary-bg"></div>
         <div class="container hero-container-rel">
@@ -110,7 +108,6 @@ if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
         </div>
     </section>
 
-    <!-- About Me Section -->
     <section id="about" class="section">
         <div class="container">
             <span class="section-tag">Personal Profile</span>
@@ -132,7 +129,6 @@ if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
         </div>
     </section>
 
-    <!-- Skills & Technology Section (Headless / Dynamically generated via API + SkillIcons) -->
     <section id="skills" class="section">
         <div class="container">
             <span class="section-tag">Tech Stack // Skills</span>
@@ -145,7 +141,6 @@ if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
         </div>
     </section>
 
-    <!-- Portfolio Projects Section (Headless / Dynamically rendered via SQL VIEW REST API) -->
     <section id="projects" class="section">
         <div class="container">
             <span class="section-tag">Deployments &amp; Builds</span>
@@ -158,13 +153,12 @@ if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
         </div>
     </section>
 
-    <!-- Establish Connection / Contact Section -->
     <section id="contact" class="section">
         <div class="container">
             <span class="section-tag">Get In Touch // Terminal</span>
             <h2 class="main-heading">Establish Connection</h2>
             <div class="grid grid-2">
-                <!-- Contact info panel -->
+
                 <div class="panel-card">
                     <span class="section-tag">Direct Channels</span>
                     <h3>Get In Touch</h3>
@@ -193,7 +187,6 @@ if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
                     </div>
                 </div>
 
-                <!-- Contact form -->
                 <div class="panel-card">
                     <form id="contact-form" class="contact-form">
                         <div class="form-group">
@@ -216,7 +209,6 @@ if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
         </div>
     </section>
 
-    <!-- Footer -->
     <footer class="site-footer">
         <div class="container">
             <div class="footer-grid">
@@ -246,7 +238,6 @@ if (isset($_GET['format']) && strtolower((string)$_GET['format']) === 'json') {
         </div>
     </footer>
 
-    <!-- External JavaScript Scripts Only -->
     <script src="/javascript/skill-icons.js?v=<?= @filemtime(__DIR__ . '/../javascript/skill-icons.js') ?: '1' ?>"></script>
     <script src="/javascript/main.js?v=<?= @filemtime(__DIR__ . '/../javascript/main.js') ?: '1' ?>"></script>
 </body>

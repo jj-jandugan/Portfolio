@@ -1,8 +1,4 @@
 <?php
-/**
- * Admin PIN Authentication, Lock & Change PIN Endpoint (PDO)
- */
-
 require_once __DIR__ . '/api_helper.php';
 
 if (!headers_sent()) {

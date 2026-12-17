@@ -1,8 +1,3 @@
-/**
- * Sentinel CMS PIN Gate Unlock Logic
- * Pure Vanilla JavaScript (Zero frameworks, zero inline scripts/styles)
- */
-
 document.addEventListener('DOMContentLoaded', () => {
     const API_BASE = /\/api(\/|$)/.test(window.location.pathname) ? '.' : 'api';
 
@@ -22,7 +17,6 @@ document.addEventListener('DOMContentLoaded', () => {
         box.className = `pin-gate-alert ${type}`;
     };
 
-    // Enforce numeric-only digits (0-9) on PIN field
     document.querySelectorAll('input[data-numeric-pin]').forEach(input => {
         const maxDigits = Number(input.dataset.pinMax) || 8;
         input.addEventListener('input', () => {
@@ -33,7 +27,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // Show / Hide visibility toggle button
     document.querySelectorAll('button[data-toggle-pin]').forEach(btn => {
         btn.addEventListener('click', () => {
             const targetId = btn.dataset.togglePin;
@@ -47,7 +40,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // Handle PIN Unlock Form Submission
     if (unlockForm && unlockInput) {
         unlockForm.addEventListener('submit', async (e) => {
             e.preventDefault();

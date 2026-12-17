@@ -9,7 +9,6 @@ startAdminSession();
 $authMeta = ensureAdminAuthRow($conn);
 $isDefaultPin = isDefaultPinValue($authMeta['is_default_pin'] ?? 0);
 
-// 0. Handle Lock / Logout Action
 if (
     (isset($_GET['action']) && $_GET['action'] === 'lock') ||
     ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['pin_gate_action']) && $_POST['pin_gate_action'] === 'lock')
@@ -19,7 +18,6 @@ if (
     exit();
 }
 
-// 0b. Server-Side Fallback Handler for PIN Unlock
 $pinGateError = '';
 
 if (!isAdminUnlocked($conn) && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['pin_gate_action'])) {
@@ -47,7 +45,6 @@ if (!isAdminUnlocked($conn) && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_
     }
 }
 
-// 0c. Render PIN Gate Screen When Session Is Locked
 if (!isAdminUnlocked($conn)):
     $pinGateJsPath = __DIR__ . '/../javascript/pin-gate.js';
     $pinGateJsVer = is_file($pinGateJsPath) ? filemtime($pinGateJsPath) : '1';
@@ -72,7 +69,6 @@ if (!isAdminUnlocked($conn)):
                 <span class="pin-gate-badge">Sentinel CMS // Protected</span>
             </div>
 
-            <!-- PIN Unlock Form -->
             <div id="pin-unlock-panel" class="pin-gate-panel">
                 <div class="pin-gate-icon-wrap" aria-hidden="true">
                     <svg viewBox="0 0 24 24">
@@ -144,7 +140,6 @@ if (!isAdminUnlocked($conn)):
     exit();
 endif;
 
-// 1. Server-Side Fallback Handler for Direct Multipart Project Form Submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['project_form_action'])) {
     $upload = handleProjectImageUpload('project_image', $conn);
     if ($upload['error'] !== null) {
@@ -195,7 +190,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['project_form_action']
     exit();
 }
 
-// 2. Fetch Initial Dashboard Data (Projects read via SQL VIEW v_portfolio_projects)
 ensureProjectsViewExists($conn);
 
 $profile = [];
@@ -250,7 +244,7 @@ try {
 </head>
 <body class="admin-body">
     <div class="admin-layout" id="admin-layout">
-        <!-- Dark Sidebar Navigation (Collapses to Mini Icon Rail) -->
+
         <aside class="admin-sidebar" id="admin-sidebar" aria-expanded="true">
             <div class="admin-sidebar-inner">
                 <div class="admin-sidebar-header">
@@ -354,9 +348,8 @@ try {
             </div>
         </aside>
 
-        <!-- Dark Outer Workspace -->
         <main class="admin-main">
-            <!-- Dark Topbar Header -->
+
             <div class="admin-topbar">
                 <div class="admin-topbar-start">
                     <div class="admin-topbar-left">
@@ -378,12 +371,10 @@ try {
                 </div>
             </div>
 
-            <!-- Two-Column Workspace Grid -->
             <div class="admin-content-grid">
-                <!-- Light Theme Editing Area -->
+
                 <div class="admin-main-column admin-editing-area">
 
-                    <!-- Section 1: Profile & Bio Information -->
                     <section id="sec-profile" class="admin-card">
                         <div class="admin-card-header">
                             <div>
@@ -467,7 +458,6 @@ try {
                         </form>
                     </section>
 
-                    <!-- Section 2: Skills & Technology (Dynamic SkillIcons CDN) -->
                     <section id="sec-skills" class="admin-card">
                         <div class="admin-card-header">
                             <div>
@@ -476,7 +466,6 @@ try {
                             </div>
                         </div>
 
-                        <!-- Rendered Category Blocks with Pill Tags -->
                         <div id="cms-skills-container">
                             <div class="cms-loading-placeholder">
                                 [ Loading skills from REST API... ]
@@ -484,7 +473,6 @@ try {
                         </div>
                     </section>
 
-                    <!-- Section 3: Portfolio Projects -->
                     <section id="sec-projects" class="admin-card">
                         <div class="admin-card-header">
                             <div>
@@ -496,7 +484,6 @@ try {
                             </button>
                         </div>
 
-                        <!-- Add/Edit Project Form (Focus Mode / Toggleable) -->
                         <div id="project-form-wrapper" class="project-form-focus-box is-hidden">
                             <h2 id="project-form-heading" class="project-form-heading">
                                 Add New Project Deployment
@@ -568,7 +555,6 @@ try {
                             </form>
                         </div>
 
-                        <!-- Rendered Projects List -->
                         <div id="cms-projects-list">
                             <div class="cms-loading-placeholder">
                                 [ Loading deployments from v_portfolio_projects... ]
@@ -576,7 +562,6 @@ try {
                         </div>
                     </section>
 
-                    <!-- Section 4: Contact Messages -->
                     <section id="sec-messages" class="admin-card">
                         <div class="admin-card-header">
                             <div>
@@ -618,7 +603,6 @@ try {
                         <?php endif; ?>
                     </section>
 
-                    <!-- Section 5: PIN & Security Settings -->
                     <section id="sec-security" class="admin-card">
                         <div class="admin-card-header">
                             <div>
@@ -708,9 +692,8 @@ try {
                     </section>
                 </div>
 
-                <!-- Right Sticky Summary & Tool Sidebar -->
                 <div class="admin-side-panel">
-                    <!-- Status & Quick Stats Card -->
+
                     <div class="admin-summary-card">
                         <div class="side-card-heading">
                             // Deployment Status
@@ -744,7 +727,6 @@ try {
                         </div>
                     </div>
 
-                    <!-- Navigation Jump Links -->
                     <div class="admin-summary-card">
                         <div class="side-card-heading">
                             // Quick Jump
@@ -762,10 +744,8 @@ try {
         </main>
     </div>
 
-    <!-- Toast container -->
     <div id="toast-container" class="toast-container"></div>
 
-    <!-- External Scripts Only -->
     <script src="/javascript/skill-icons.js?v=<?= @filemtime(__DIR__ . '/../javascript/skill-icons.js') ?: '1' ?>"></script>
     <script src="/javascript/admin.js?v=<?= @filemtime(__DIR__ . '/../javascript/admin.js') ?: '1' ?>"></script>
 </body>

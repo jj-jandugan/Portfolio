@@ -1,14 +1,9 @@
--- ============================================================================
--- Portfolio Database Schema & Read View (portfolio_db)
--- ============================================================================
-
 CREATE DATABASE IF NOT EXISTS `portfolio_db`
   DEFAULT CHARACTER SET utf8mb4
   COLLATE utf8mb4_unicode_ci;
 
 USE `portfolio_db`;
 
--- 1. Profile Table
 CREATE TABLE IF NOT EXISTS `profile` (
     `id` INT(11) NOT NULL AUTO_INCREMENT,
     `name` VARCHAR(100) NOT NULL,
@@ -27,7 +22,6 @@ CREATE TABLE IF NOT EXISTS `profile` (
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 2. Projects Base Table (Target for Create, Update, Delete mutations)
 CREATE TABLE IF NOT EXISTS `projects` (
     `id` INT(11) NOT NULL AUTO_INCREMENT,
     `title` VARCHAR(150) NOT NULL,
@@ -39,7 +33,6 @@ CREATE TABLE IF NOT EXISTS `projects` (
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 3. Skills Table
 CREATE TABLE IF NOT EXISTS `skills` (
     `id` INT(11) NOT NULL AUTO_INCREMENT,
     `name` VARCHAR(100) NOT NULL,
@@ -50,7 +43,6 @@ CREATE TABLE IF NOT EXISTS `skills` (
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 4. Experiences Table
 CREATE TABLE IF NOT EXISTS `experiences` (
     `id` INT(11) NOT NULL AUTO_INCREMENT,
     `role_title` VARCHAR(150) NOT NULL,
@@ -63,7 +55,6 @@ CREATE TABLE IF NOT EXISTS `experiences` (
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 5. Contact Messages Table
 CREATE TABLE IF NOT EXISTS `messages` (
     `id` INT(11) NOT NULL AUTO_INCREMENT,
     `name` VARCHAR(100) NOT NULL,
@@ -73,7 +64,6 @@ CREATE TABLE IF NOT EXISTS `messages` (
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 6. Admin PIN & Forgot-PIN Recovery Table
 CREATE TABLE IF NOT EXISTS `admin_auth` (
     `id` TINYINT(1) NOT NULL DEFAULT 1,
     `pin_hash` VARCHAR(255) NOT NULL,
@@ -85,9 +75,6 @@ CREATE TABLE IF NOT EXISTS `admin_auth` (
     PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- ============================================================================
--- 7. Public Projects SQL VIEW (Used by SELECT * read queries & JSON API)
--- ============================================================================
 CREATE OR REPLACE VIEW `v_portfolio_projects` AS
 SELECT
     p.`id`,
